@@ -39,6 +39,7 @@ private const val COLLAPSED = 5
 fun DismissedSection(viewModel: LibraryViewModel) {
     val shows by viewModel.dismissedShows.collectAsState(initial = emptyList())
     val movies by viewModel.dismissedMovies.collectAsState(initial = emptyList())
+    val ratings by viewModel.movieRatings.collectAsState(initial = emptyList())
 
     HiddenList(
         title = "Hidden from suggestions",
@@ -67,6 +68,22 @@ fun DismissedSection(viewModel: LibraryViewModel) {
         onRestore = viewModel::restoreDismissedMovie,
         onRestoreAll = viewModel::restoreAllDismissedMovies,
     )
+
+    HiddenList(
+        title = "Your film ratings",
+        caption =
+            "Thumbs from the Movies tab, which shape its suggestions. Forgetting a dislike " +
+                "also lets the film be suggested again.",
+        entries =
+            ratings.map { rating ->
+                val verdict = if (rating.liked) "Liked" else "Disliked"
+                HiddenEntry(rating.id, "$verdict: ${rating.title}", unnamed = false)
+            },
+        onRestore = viewModel::forgetMovieRating,
+        onRestoreAll = viewModel::forgetAllMovieRatings,
+        actionLabel = "Forget",
+        allLabel = "Forget all ratings",
+    )
 }
 
 /** One row of a hidden list. [unnamed] rows are drawn faint: the label is only an id. */
@@ -84,6 +101,8 @@ private fun HiddenList(
     entries: List<HiddenEntry>,
     onRestore: (Int) -> Unit,
     onRestoreAll: () -> Unit,
+    actionLabel: String = "Un-hide",
+    allLabel: String = "Un-hide all",
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -103,7 +122,7 @@ private fun HiddenList(
 
     val shown = if (expanded) entries else entries.take(COLLAPSED)
     shown.forEach { entry ->
-        HiddenRow(entry) { onRestore(entry.id) }
+        HiddenRow(entry, actionLabel) { onRestore(entry.id) }
     }
 
     if (entries.size > COLLAPSED) {
@@ -119,13 +138,14 @@ private fun HiddenList(
         onClick = onRestoreAll,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Un-hide all", color = TextMuted)
+        Text(allLabel, color = TextMuted)
     }
 }
 
 @Composable
 private fun HiddenRow(
     entry: HiddenEntry,
+    actionLabel: String,
     onRestore: () -> Unit,
 ) {
     Row(
@@ -142,7 +162,7 @@ private fun HiddenRow(
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onRestore) {
-            Text("Un-hide", color = Accent)
+            Text(actionLabel, color = Accent)
         }
     }
 }

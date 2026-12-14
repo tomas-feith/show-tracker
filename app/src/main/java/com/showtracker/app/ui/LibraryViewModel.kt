@@ -362,6 +362,17 @@ class LibraryViewModel(
         viewModelScope.launch { movies.clearDismissedMovies() }
     }
 
+    val movieRatings = movies.observeMovieRatings()
+
+    /** Forget one thumb: the film stops teaching the ranking and, if disliked, un-hides. */
+    fun forgetMovieRating(id: Int) {
+        viewModelScope.launch { movies.forgetMovieRating(id) }
+    }
+
+    fun forgetAllMovieRatings() {
+        viewModelScope.launch { movies.clearMovieRatings() }
+    }
+
     // --- scheduled backups ---
 
     val backupFolder = settings.backupFolder

@@ -71,7 +71,7 @@ Built since, beyond the original phases:
   (`notify/BackupWorker`) covers going back to how the library looked before a
   mistake: a dated JSON written daily into a folder the user picks through SAF,
   keeping the last 14.
-- **Schema is at version 7.** 2 added `inProgressSeason`, 3 added
+- **Schema is at version 8.** 2 added `inProgressSeason`, 3 added
   `shows.overview` and the `dismissed` table, 4 added `dismissed.name`, 5 added
   the show metadata TMDB already sends on `/tv/{id}` and the client used to
   discard: `voteAverage`/`voteCount`, `genres`, `episodeRunTime`, `type` and
@@ -90,6 +90,10 @@ Built since, beyond the original phases:
   deliberately *not* bumped for it. 7 added `dismissed_movies`, the films hidden
   from the Movies tab - its own table because TMDB's show and movie ids are separate,
   overlapping sequences, so sharing `dismissed` would let hiding a film hide a show.
+  8 added `movie_ratings`, the thumbs on suggested films, each stored with the film's
+  genre ids and keywords so learning costs no requests (keywords null = not fetched yet,
+  backfilled on the next load; "" = TMDB has none). Neither movie table is in the JSON
+  export, like `dismissed`; Auto Backup covers them.
 - **A refresh writes only the columns TMDB owns** (`RefreshedShow`, a Room
   partial update). It reads the library, spends seconds in TMDB, then writes
   back - so a whole-row upsert silently reverted anything the user did in
@@ -135,7 +139,12 @@ Built since, beyond the original phases:
   genre is the only hard filter. Keywords are cached per show for the session and discover
   results per `MovieQuery`, so a chip change re-asks only what it changed. It is its own
   ViewModel - `DiscoverViewModel` only records that the tab is selected - and its own
-  repository (`MovieRepository`), since none of this is library data.
+  repository and DAO (`MovieRepository`, `MovieDao`), since none of this is library data.
+  Thumbs (`domain/MovieFeedback.kt`) feed back three ways: a liked film's keywords count
+  as one more show carrying them, with their own quota of profile slots so a like can
+  widen the list; the ten most recent likes seed `/movie/{id}/recommendations`; and
+  ratings lean the genre factor. A dislike hides the film and halves its keywords' pull.
+  A like leaves the film in the list - a like on an unseen film means "I want this".
 
 Five things that are not obvious from the code:
 

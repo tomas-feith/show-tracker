@@ -277,6 +277,29 @@ class MigrationTest {
         }
     }
 
+    /** The ratings table arrives empty; the movie dismissals before it are untouched. */
+    @Test
+    @Throws(IOException::class)
+    fun addingMovieRatingsKeepsExistingData() {
+        helper.createDatabase(TEST_DB, 7).use { db ->
+            db.execSQL(
+                "INSERT INTO dismissed_movies (id, title, dismissedAt) " +
+                    "VALUES (27205, 'Inception', '2026-12-14T00:00:00Z')",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 8, true, *MIGRATIONS)
+
+        db.query("SELECT title FROM dismissed_movies WHERE id = 27205").use { cursor ->
+            assertTrue("a movie dismissal was lost", cursor.moveToFirst())
+            assertEquals("Inception", cursor.getString(0))
+        }
+        db.query("SELECT COUNT(*) FROM movie_ratings").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+    }
+
     @Test
     @Throws(IOException::class)
     fun currentSchemaOpensCleanly() {
@@ -285,6 +308,7 @@ class MigrationTest {
             assertTrue("seasons table missing", db.hasTable("seasons"))
             assertTrue("dismissed table missing", db.hasTable("dismissed"))
             assertTrue("dismissed_movies table missing", db.hasTable("dismissed_movies"))
+            assertTrue("movie_ratings table missing", db.hasTable("movie_ratings"))
         }
     }
 

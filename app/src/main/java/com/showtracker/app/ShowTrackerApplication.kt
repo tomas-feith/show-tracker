@@ -48,7 +48,7 @@ class AppContainer(
     }
 
     val movies: MovieRepository by lazy {
-        MovieRepository(ShowDatabase.get(appContext).showDao())
+        ShowDatabase.get(appContext).let { MovieRepository(it.showDao(), it.movieDao()) }
     }
 
     val backups: BackupFolder by lazy { BackupFolder(appContext) }

@@ -76,21 +76,6 @@ interface ShowDao {
     @Query("DELETE FROM dismissed")
     suspend fun clearDismissed()
 
-    @Query("SELECT * FROM dismissed_movies ORDER BY dismissedAt DESC")
-    fun observeDismissedMovies(): Flow<List<DismissedMovieEntity>>
-
-    @Query("SELECT id FROM dismissed_movies")
-    suspend fun dismissedMovieIds(): List<Int>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun dismissMovie(entry: DismissedMovieEntity)
-
-    @Query("DELETE FROM dismissed_movies WHERE id = :id")
-    suspend fun undismissMovie(id: Int)
-
-    @Query("DELETE FROM dismissed_movies")
-    suspend fun clearDismissedMovies()
-
     /**
      * Move the watched-through watermark, dropping an in-progress marker the watermark has
      * now reached.

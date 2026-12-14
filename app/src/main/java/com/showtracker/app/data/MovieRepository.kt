@@ -1,6 +1,8 @@
 package com.showtracker.app.data
 
 import com.showtracker.app.domain.DismissedMovie
+import com.showtracker.app.domain.Keyword
+import com.showtracker.app.domain.MovieRating
 import com.showtracker.app.domain.TrackedShow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -13,9 +15,10 @@ import kotlinx.coroutines.flow.map
  * tracked, exported or refreshed - and the hides are the only rows it owns.
  */
 class MovieRepository(
-    private val dao: ShowDao,
+    private val shows: ShowDao,
+    private val dao: MovieDao,
 ) : MovieLibrary {
-    override suspend fun all(): List<TrackedShow> = dao.getAll().map { it.toDomain() }
+    override suspend fun all(): List<TrackedShow> = shows.getAll().map { it.toDomain() }
 
     override suspend fun dismissedMovieIds(): Set<Int> = dao.dismissedMovieIds().toSet()
 
@@ -39,5 +42,30 @@ class MovieRepository(
 
     suspend fun clearDismissedMovies() {
         dao.clearDismissedMovies()
+    }
+
+    fun observeMovieRatings(): Flow<List<MovieRating>> =
+        dao.observeMovieRatings().map { rows -> rows.map { it.toDomain() } }
+
+    override suspend fun movieRatings(): List<MovieRating> =
+        dao.movieRatings().map { it.toDomain() }
+
+    override suspend fun rateMovie(rating: MovieRating) {
+        dao.rateMovie(rating.toEntity())
+    }
+
+    override suspend fun setMovieRatingKeywords(
+        id: Int,
+        keywords: List<Keyword>,
+    ) {
+        dao.setMovieRatingKeywords(id, encodeKeywords(keywords).orEmpty())
+    }
+
+    override suspend fun forgetMovieRating(id: Int) {
+        dao.forgetMovieRating(id)
+    }
+
+    suspend fun clearMovieRatings() {
+        dao.clearMovieRatings()
     }
 }

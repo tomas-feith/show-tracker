@@ -3,7 +3,9 @@ package com.showtracker.app.ui
 import com.showtracker.app.data.ApiKeySource
 import com.showtracker.app.data.MovieLibrary
 import com.showtracker.app.data.MovieOptionsStore
+import com.showtracker.app.domain.Keyword
 import com.showtracker.app.domain.MovieOptions
+import com.showtracker.app.domain.MovieRating
 import com.showtracker.app.domain.TrackedShow
 import com.showtracker.app.network.TmdbClient
 import com.showtracker.app.ui.discover.MoviesViewModel
@@ -49,14 +51,39 @@ class MoviesViewModelTest {
     /** Keyword id to the film ids discover returns for it. */
     private var films: Map<Int, List<Int>> = emptyMap()
 
+    /** Film id to its keyword ids, for `/movie/{id}/keywords`. */
+    private var movieKeywords: Map<Int, List<Int>> = emptyMap()
+
+    /** Film id to the film ids `/movie/{id}/recommendations` returns. */
+    private var movieRecs: Map<Int, List<Int>> = emptyMap()
+
     /** Paths that answer 503. */
     private var failing: (String) -> Boolean = { false }
 
     private class FakeLibrary(
         private val shows: List<TrackedShow>,
         private val alreadyDismissed: Set<Int> = emptySet(),
+        initialRatings: List<MovieRating> = emptyList(),
     ) : MovieLibrary {
         val dismissals = mutableListOf<Pair<Int, String>>()
+        val ratings = LinkedHashMap(initialRatings.associateBy { it.id })
+
+        override suspend fun movieRatings() = ratings.values.toList()
+
+        override suspend fun rateMovie(rating: MovieRating) {
+            ratings[rating.id] = rating
+        }
+
+        override suspend fun setMovieRatingKeywords(
+            id: Int,
+            keywords: List<Keyword>,
+        ) {
+            ratings[id]?.let { ratings[id] = it.copy(keywords = keywords) }
+        }
+
+        override suspend fun forgetMovieRating(id: Int) {
+            ratings.remove(id)
+        }
 
         override suspend fun all() = shows
 
@@ -111,22 +138,8 @@ class MoviesViewModelTest {
                     val path = url.encodedPath
                     requests += path + "?" + url.query.orEmpty()
                     if (failing(path)) return MockResponse().setResponseCode(503)
-
-                    Regex("""/tv/(\d+)/keywords""").find(path)?.let { match ->
-                        val ids = keywords[match.groupValues[1].toInt()].orEmpty()
-                        val body = ids.joinToString(",") { """{"id":$it,"name":"kw $it"}""" }
-                        return MockResponse().setBody("""{"results":[$body]}""")
-                    }
-                    if (path.endsWith("/discover/movie")) {
-                        val keyword = url.queryParameter("with_keywords")!!.toInt()
-                        val body =
-                            films[keyword].orEmpty().joinToString(",") {
-                                """{"id":$it,"title":"Film $it","vote_average":7.0,""" +
-                                    """"vote_count":500,"release_date":"2015-01-01"}"""
-                            }
-                        return MockResponse().setBody("""{"results":[$body]}""")
-                    }
-                    return MockResponse().setResponseCode(404)
+                    return route(path, url.queryParameter("with_keywords"))
+                        ?: MockResponse().setResponseCode(404)
                 }
             }
         server.start()
@@ -324,5 +337,175 @@ class MoviesViewModelTest {
             assertEquals(15, model.state.value.data.items.size)
             assertFalse(model.state.value.moreSuggestions)
             assertEquals(before, server.requestCount)
+        }
+
+    private fun keywordsJson(ids: List<Int>): String =
+        ids.joinToString(",") { """{"id":$it,"name":"kw $it"}""" }
+
+    /** The fake TMDB: answers by path, from the maps above. */
+    private fun route(
+        path: String,
+        withKeywords: String?,
+    ): MockResponse? {
+        val show = Regex("""/tv/(\d+)/keywords""").find(path)
+        val movie = Regex("""/movie/(\d+)/(keywords|recommendations)""").find(path)
+        val body =
+            when {
+                show != null -> {
+                    """{"results":[${keywordsJson(
+                        keywords[show.groupValues[1].toInt()].orEmpty(),
+                    )}]}"""
+                }
+
+                movie != null && movie.groupValues[2] == "keywords" -> {
+                    val ids = movieKeywords[movie.groupValues[1].toInt()].orEmpty()
+                    """{"keywords":[${keywordsJson(ids)}]}"""
+                }
+
+                movie != null -> {
+                    filmsJson(movieRecs[movie.groupValues[1].toInt()].orEmpty())
+                }
+
+                path.endsWith("/discover/movie") -> {
+                    filmsJson(films[withKeywords!!.toInt()].orEmpty())
+                }
+
+                else -> {
+                    null
+                }
+            }
+        return body?.let { MockResponse().setBody(it) }
+    }
+
+    private fun filmsJson(ids: List<Int>): String =
+        ids.joinToString(prefix = """{"results":[""", postfix = "]}", separator = ",") {
+            """{"id":$it,"title":"Film $it","vote_average":7.0,"vote_count":500,""" +
+                """"release_date":"2015-01-01"}"""
+        }
+
+    @Test
+    fun `a like keeps the film, marks it, and saves it with its keywords`() =
+        runTest(dispatcher) {
+            keywords = mapOf(1 to listOf(100))
+            films = mapOf(100 to listOf(10, 11))
+            movieKeywords = mapOf(10 to listOf(500, 501))
+            val library = FakeLibrary(listOf(show(1)))
+
+            val model = viewModel(library)
+            model.load()
+            advanceUntilIdle()
+            val film =
+                model.state.value.data.items
+                    .first { it.movie.id == 10 }
+                    .movie
+
+            model.like(film)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(10, 11),
+                model.state.value.data.items
+                    .map { it.movie.id },
+            )
+            assertEquals(true, model.state.value.ratings[10])
+            val saved = library.ratings.getValue(10)
+            assertTrue(saved.liked)
+            assertEquals(listOf(500, 501), saved.keywords?.map { it.id })
+        }
+
+    @Test
+    fun `liking twice takes the like back`() =
+        runTest(dispatcher) {
+            keywords = mapOf(1 to listOf(100))
+            films = mapOf(100 to listOf(10))
+            val library = FakeLibrary(listOf(show(1)))
+
+            val model = viewModel(library)
+            model.load()
+            advanceUntilIdle()
+            val film =
+                model.state.value.data.items
+                    .single()
+                    .movie
+
+            model.like(film)
+            model.like(film)
+            advanceUntilIdle()
+
+            assertNull(model.state.value.ratings[10])
+            assertTrue("the undo must win over the like it undoes", library.ratings.isEmpty())
+        }
+
+    @Test
+    fun `a dislike hides the film now and keeps it out after a refresh`() =
+        runTest(dispatcher) {
+            keywords = mapOf(1 to listOf(100))
+            films = mapOf(100 to listOf(10, 11))
+            val library = FakeLibrary(listOf(show(1)))
+
+            val model = viewModel(library)
+            model.load()
+            advanceUntilIdle()
+
+            model.dislike(
+                model.state.value.data.items
+                    .first { it.movie.id == 10 }
+                    .movie,
+            )
+            advanceUntilIdle()
+            assertEquals(
+                listOf(11),
+                model.state.value.data.items
+                    .map { it.movie.id },
+            )
+            assertEquals(false, library.ratings.getValue(10).liked)
+
+            model.refresh()
+            advanceUntilIdle()
+            assertEquals(
+                listOf(11),
+                model.state.value.data.items
+                    .map { it.movie.id },
+            )
+        }
+
+    @Test
+    fun `a liked film's recommendations join the list`() =
+        runTest(dispatcher) {
+            keywords = mapOf(1 to listOf(100))
+            films = mapOf(100 to listOf(10))
+            movieRecs = mapOf(77 to listOf(20))
+            val liked = MovieRating(77, "Interstellar", liked = true, keywords = emptyList())
+
+            val model = viewModel(FakeLibrary(listOf(show(1)), initialRatings = listOf(liked)))
+            model.load()
+            advanceUntilIdle()
+
+            val items = model.state.value.data.items
+            assertEquals(setOf(10, 20), items.map { it.movie.id }.toSet())
+            assertEquals(listOf("Interstellar"), items.first { it.movie.id == 20 }.becauseOf)
+            assertEquals(true, model.state.value.ratings[77])
+        }
+
+    @Test
+    fun `a rating saved without keywords has them filled in on the next load`() =
+        runTest(dispatcher) {
+            keywords = mapOf(1 to listOf(100))
+            films = mapOf(100 to listOf(10))
+            movieKeywords = mapOf(77 to listOf(500))
+            val offline = MovieRating(77, "Interstellar", liked = false, keywords = null)
+            val library = FakeLibrary(listOf(show(1)), initialRatings = listOf(offline))
+
+            val model = viewModel(library)
+            model.load()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(500),
+                library.ratings
+                    .getValue(77)
+                    .keywords
+                    ?.map { it.id },
+            )
         }
 }

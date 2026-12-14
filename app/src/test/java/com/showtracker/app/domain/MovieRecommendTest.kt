@@ -64,7 +64,7 @@ class MovieRecommendTest {
     @Test
     fun `a show listing a keyword twice counts once`() {
         val doubled = buildTasteProfile(listOf(ShowTaste("A", listOf(heist, heist))))
-        assertEquals(1, doubled.keywords.single().weight)
+        assertEquals(1.0, doubled.keywords.single().weight, 0.0)
     }
 
     @Test
@@ -298,5 +298,124 @@ class MovieRecommendTest {
         assertEquals("2h", formatMovieRuntime(120))
         assertEquals(null, formatMovieRuntime(0))
         assertEquals(null, formatMovieRuntime(null))
+    }
+
+    private fun rating(
+        id: Int,
+        liked: Boolean,
+        keywords: List<Keyword>? = emptyList(),
+        genreIds: List<Int> = emptyList(),
+    ) = MovieRating(id, "Film $id", liked, genreIds, keywords, ratedAt = "2026-12-0$id")
+
+    @Test
+    fun `a liked film's keyword counts as one more show carrying it`() {
+        val liked =
+            buildTasteProfile(
+                listOf(ShowTaste("Dark", listOf(timeTravel)), ShowTaste("Lupin", listOf(heist))),
+                ratings = listOf(rating(1, liked = true, keywords = listOf(heist))),
+            )
+
+        assertEquals(listOf("heist", "time travel"), liked.keywords.map { it.keyword.name })
+        assertEquals(2.0, liked.keywords.first().weight, 0.0)
+        assertEquals(listOf("Film 1"), liked.keywords.first().likedFilms)
+    }
+
+    @Test
+    fun `keywords only liked films carry join on their own quota`() {
+        // Twelve show keywords already fill the show quota; the liked film's own keyword
+        // still gets in, which is how a like widens the list rather than only reordering it.
+        val showKeywords = (100 until 112).map { Keyword(it, "kw $it") }
+        val profile =
+            buildTasteProfile(
+                listOf(ShowTaste("A", showKeywords), ShowTaste("B", showKeywords)),
+                ratings = listOf(rating(1, liked = true, keywords = listOf(heist))),
+            )
+
+        assertEquals(13, profile.keywords.size)
+        assertTrue(profile.keywords.any { it.keyword == heist && it.shows.isEmpty() })
+    }
+
+    @Test
+    fun `a disliked film halves the pull of its keywords`() {
+        val profile =
+            buildTasteProfile(
+                listOf(
+                    ShowTaste("Dark", listOf(timeTravel)),
+                    ShowTaste("1899", listOf(timeTravel)),
+                ),
+                ratings = listOf(rating(1, liked = false, keywords = listOf(timeTravel))),
+            )
+
+        assertEquals(1.0, profile.keywords.single().weight, 1e-9)
+    }
+
+    @Test
+    fun `a liked film's recommendations are candidates in their own right`() {
+        val ranked =
+            rankMovies(
+                profile,
+                hits = listOf(KeywordHits(3, listOf(movie(10)))),
+                options = MovieOptions(),
+                today = today,
+                filmHits = listOf(FilmHits("Interstellar", listOf(movie(20), movie(10)))),
+            )
+
+        // 10: heist (1) + Interstellar (2) halved; 20: Interstellar (2).
+        assertEquals(setOf(10, 20), ranked.map { it.movie.id }.toSet())
+        assertEquals(listOf("Lupin", "Interstellar"), ranked.first { it.movie.id == 10 }.becauseOf)
+        val fromFilmOnly = ranked.first { it.movie.id == 20 }
+        assertTrue(fromFilmOnly.keywords.isEmpty())
+        assertEquals("like Interstellar", describeMovieReason(fromFilmOnly))
+    }
+
+    @Test
+    fun `genre lean is smoothed and signed`() {
+        val lean =
+            genreLean(
+                listOf(
+                    rating(1, liked = true, genreIds = listOf(18)),
+                    rating(2, liked = false, genreIds = listOf(27)),
+                    rating(3, liked = false, genreIds = listOf(27)),
+                ),
+            )
+
+        assertEquals(1.0 / 3, lean.getValue(18), 1e-9)
+        assertEquals(-0.5, lean.getValue(27), 1e-9)
+    }
+
+    @Test
+    fun `a liked genre lifts its films and a disliked one sinks them`() {
+        val leaning =
+            profile.copy(
+                genreLean = genreLean(listOf(rating(1, liked = true, genreIds = listOf(35)))),
+            )
+        val ranked =
+            rankMovies(
+                leaning,
+                listOf(
+                    KeywordHits(
+                        3,
+                        listOf(movie(10, genreIds = listOf(18)), movie(11, genreIds = listOf(35))),
+                    ),
+                ),
+                MovieOptions(),
+                today,
+            )
+
+        assertEquals(11, ranked.first().movie.id)
+    }
+
+    @Test
+    fun `the most recent likes seed, newest first, capped`() {
+        val ratings = (1..9).map { rating(it, liked = true) } + rating(0, liked = false)
+        val seeds =
+            likedSeeds(
+                ratings +
+                    (10..14).map { rating(it, liked = true).copy(ratedAt = "2026-12-1${it - 10}") },
+            )
+
+        assertEquals(LIKED_SEED_FILMS, seeds.size)
+        assertEquals(14, seeds.first().id)
+        assertTrue(seeds.none { !it.liked })
     }
 }

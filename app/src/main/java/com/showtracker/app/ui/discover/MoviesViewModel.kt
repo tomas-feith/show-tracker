@@ -7,17 +7,20 @@ import com.showtracker.app.AppContainer
 import com.showtracker.app.data.ApiKeySource
 import com.showtracker.app.data.MovieLibrary
 import com.showtracker.app.data.MovieOptionsStore
+import com.showtracker.app.domain.FilmHits
 import com.showtracker.app.domain.Keyword
 import com.showtracker.app.domain.KeywordHits
 import com.showtracker.app.domain.MovieCandidate
 import com.showtracker.app.domain.MovieDetail
 import com.showtracker.app.domain.MovieOptions
 import com.showtracker.app.domain.MovieQuery
+import com.showtracker.app.domain.MovieRating
 import com.showtracker.app.domain.MovieResult
 import com.showtracker.app.domain.SUGGESTIONS_PER_PAGE
 import com.showtracker.app.domain.SUGGESTION_POOL
 import com.showtracker.app.domain.ShowTaste
 import com.showtracker.app.domain.buildTasteProfile
+import com.showtracker.app.domain.likedSeeds
 import com.showtracker.app.domain.movieQueries
 import com.showtracker.app.domain.rankMovies
 import com.showtracker.app.network.TmdbClient
@@ -30,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 
@@ -38,6 +43,8 @@ data class MoviesUiState(
     val options: MovieOptions = MovieOptions(),
     /** Whether "show more" has a further page to show. */
     val moreSuggestions: Boolean = false,
+    /** Film id to the user's thumb: true for up, false for down. */
+    val ratings: Map<Int, Boolean> = emptyMap(),
 )
 
 /** The film being looked at. Header fields come from the row; [detail] follows. */
@@ -91,6 +98,15 @@ class MoviesViewModel(
     private val keywordCache = HashMap<Int, List<Keyword>>()
     private val discoverCache = HashMap<MovieQuery, List<MovieResult>>()
 
+    /** Liked film id to its TMDB recommendations; emptied by refresh, as discover is. */
+    private val filmCache = HashMap<Int, List<MovieResult>>()
+
+    /**
+     * Rating writes in order. A like and its undo are two coroutines, and without this the
+     * undo's delete could land before the like's insert and leave the like standing.
+     */
+    private val ratingWrites = Mutex()
+
     private var pool: List<MovieCandidate> = emptyList()
     private var page = 0
 
@@ -128,6 +144,7 @@ class MoviesViewModel(
     /** Re-ask TMDB from scratch, keeping the per-show keywords; back to page 1. */
     fun refresh() {
         discoverCache.clear()
+        filmCache.clear()
         load(force = true)
     }
 
@@ -162,10 +179,8 @@ class MoviesViewModel(
                 // Newest first: the profile's ties go to what was followed most recently.
                 .sortedByDescending { it.addedAt }
 
-        if (seeds.isEmpty()) {
-            adopt(emptyList(), note = null)
-            return
-        }
+        val ratings = backfillRatingKeywords(key, library.movieRatings())
+        _state.update { state -> state.copy(ratings = ratings.associate { it.id to it.liked }) }
 
         val keywordFailures = fillKeywords(key, seeds.map { it.id })
         val tastes =
@@ -175,30 +190,68 @@ class MoviesViewModel(
         // Every seed failing is a failed load, not a library with nothing to match.
         if (tastes.isEmpty() && keywordFailures.isNotEmpty()) throw keywordFailures.first()
 
-        val profile = buildTasteProfile(tastes)
-        if (profile.keywords.isEmpty()) {
+        val profile = buildTasteProfile(tastes, ratings)
+        val likedFilms = likedSeeds(ratings)
+        if (profile.keywords.isEmpty() && likedFilms.isEmpty()) {
             adopt(emptyList(), note = null)
             return
         }
 
         val queries = movieQueries(profile, options, today())
-        val queryFailures = fillDiscover(key, queries)
+        val queryFailures = fillDiscover(key, queries) + fillFilmRecommendations(key, likedFilms)
         val hits =
             queries.mapNotNull { query ->
                 discoverCache[query]?.let { KeywordHits(query.keywordId, it) }
             }
-        if (hits.isEmpty() && queryFailures.isNotEmpty()) throw queryFailures.first()
+        val filmHits =
+            likedFilms.mapNotNull { film ->
+                filmCache[film.id]?.let { FilmHits(film.title, it) }
+            }
+        if (hits.isEmpty() && filmHits.isEmpty() && queryFailures.isNotEmpty()) {
+            throw queryFailures.first()
+        }
 
+        val disliked = ratings.filterNot { it.liked }.map { it.id }
         val ranked =
             rankMovies(
                 profile,
                 hits,
                 options,
                 today(),
-                exclude = library.dismissedMovieIds(),
+                exclude = library.dismissedMovieIds() + disliked,
                 limit = SUGGESTION_POOL,
+                filmHits = filmHits,
             )
         adopt(ranked, describePartial(keywordFailures.size + queryFailures.size))
+    }
+
+    /**
+     * Fetch keywords for any rating saved without them - the rating is written before its
+     * keywords are asked for, so a thumb tapped offline still counts. A failure here only
+     * leaves that rating teaching less until next time, so it is not reported.
+     */
+    private suspend fun backfillRatingKeywords(
+        key: String,
+        ratings: List<MovieRating>,
+    ): List<MovieRating> =
+        ratings.map { rating ->
+            if (rating.keywords != null) return@map rating
+            val keywords =
+                catchingUserFacing { tmdb.movieKeywords(key, rating.id) }.getOrNull()
+                    ?: return@map rating
+            library.setMovieRatingKeywords(rating.id, keywords)
+            rating.copy(keywords = keywords)
+        }
+
+    /** As [fillKeywords], for the liked films' own recommendations. */
+    private suspend fun fillFilmRecommendations(
+        key: String,
+        films: List<MovieRating>,
+    ): List<Throwable> {
+        val missing = films.map { it.id }.filterNot { it in filmCache }
+        return retrying(missing, { tmdb.fetchMovieRecommendations(key, it) }) { id, results ->
+            filmCache[id] = results
+        }
     }
 
     /**
@@ -300,6 +353,59 @@ class MoviesViewModel(
         _preview.update { current -> if (current?.movie?.id != id) current else block(current) }
     }
 
+    // --- ratings ---
+
+    /**
+     * Thumb up, or take a thumb up back.
+     *
+     * The film stays in the list: a like on a film not yet seen means "I want to watch
+     * this", and hiding it would answer the opposite. "Not interested / seen it" is still
+     * there for when it has been watched. The ranking learns from it on the next load.
+     */
+    fun like(movie: MovieResult) {
+        if (_state.value.ratings[movie.id] == true) {
+            _state.update { it.copy(ratings = it.ratings - movie.id) }
+            viewModelScope.launch { ratingWrites.withLock { library.forgetMovieRating(movie.id) } }
+        } else {
+            rate(movie, liked = true)
+        }
+    }
+
+    /** Thumb down: hide the film for good, and count against what it is about. */
+    fun dislike(movie: MovieResult) {
+        rate(movie, liked = false)
+        removeFromPool(movie.id)
+        if (_preview.value?.movie?.id == movie.id) closePreview()
+    }
+
+    /**
+     * Save the rating at once, keywords after. Written in that order so a thumb tapped
+     * offline is kept; the next load fills in whatever the keyword fetch missed.
+     */
+    private fun rate(
+        movie: MovieResult,
+        liked: Boolean,
+    ) {
+        _state.update { it.copy(ratings = it.ratings + (movie.id to liked)) }
+        viewModelScope.launch {
+            val rating =
+                MovieRating(
+                    id = movie.id,
+                    title = movie.title,
+                    liked = liked,
+                    genreIds = movie.genreIds,
+                    ratedAt = Instant.now().toString(),
+                )
+            ratingWrites.withLock { library.rateMovie(rating) }
+            catchingUserFacing {
+                val key = settings.apiKey.first() ?: error("No TMDB key configured.")
+                tmdb.movieKeywords(key, movie.id)
+            }.onSuccess { keywords ->
+                ratingWrites.withLock { library.setMovieRatingKeywords(movie.id, keywords) }
+            }
+        }
+    }
+
     // --- dismissals ---
 
     /**
@@ -319,13 +425,17 @@ class MoviesViewModel(
 
         viewModelScope.launch {
             library.dismissMovie(id, title, Instant.now().toString())
-            if (pool.any { it.movie.id == id }) {
-                pool = pool.filterNot { it.movie.id == id }
-                if (page > 0 && page * SUGGESTIONS_PER_PAGE >= pool.size) page -= 1
-                showPage()
-            }
+            removeFromPool(id)
             if (_preview.value?.movie?.id == id) closePreview()
         }
+    }
+
+    /** Drop a film in place, so the page refills from behind rather than reshuffling. */
+    private fun removeFromPool(id: Int) {
+        if (pool.none { it.movie.id == id }) return
+        pool = pool.filterNot { it.movie.id == id }
+        if (page > 0 && page * SUGGESTIONS_PER_PAGE >= pool.size) page -= 1
+        showPage()
     }
 
     fun dismissError() {

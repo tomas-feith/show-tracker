@@ -13,6 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SeasonEntity::class,
         DismissedEntity::class,
         DismissedMovieEntity::class,
+        MovieRatingEntity::class,
     ],
     version = ShowDatabase.VERSION,
     exportSchema = true,
@@ -20,8 +21,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 abstract class ShowDatabase : RoomDatabase() {
     abstract fun showDao(): ShowDao
 
+    abstract fun movieDao(): MovieDao
+
     companion object {
-        const val VERSION = 7
+        const val VERSION = 8
 
         const val NAME = "shows.db"
 
@@ -143,6 +146,26 @@ abstract class ShowDatabase : RoomDatabase() {
             }
 
         /**
+         * Adds `movie_ratings`, the thumbs on suggested films. A new table only; nothing
+         * TMDB owns on `shows` changed, so `BACKFILL_VERSION` stays put.
+         */
+        private val MIGRATION_7_8 =
+            object : Migration(7, 8) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `movie_ratings` (" +
+                            "`id` INTEGER NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`liked` INTEGER NOT NULL, " +
+                            "`genreIds` TEXT NOT NULL, " +
+                            "`keywords` TEXT, " +
+                            "`ratedAt` TEXT NOT NULL, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                }
+            }
+
+        /**
          * Schema migrations, oldest first.
          *
          * Destructive fallback is deliberately never enabled. Most of what this database
@@ -167,6 +190,7 @@ abstract class ShowDatabase : RoomDatabase() {
                 MIGRATION_4_5,
                 MIGRATION_5_6,
                 MIGRATION_6_7,
+                MIGRATION_7_8,
             )
 
         @Volatile

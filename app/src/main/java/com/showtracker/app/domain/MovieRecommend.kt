@@ -160,12 +160,19 @@ data class ShowTaste(
     val genres: List<String> = emptyList(),
 )
 
-/** A keyword in the profile, with the shows that carry it. Never an empty list. */
+/**
+ * A keyword in the profile, with what put it there: the shows carrying it and the liked
+ * films carrying it - at least one of the two is non-empty - and how many disliked films
+ * carry it. See `MovieFeedback.kt`.
+ */
 data class ProfileKeyword(
     val keyword: Keyword,
     val shows: List<String>,
+    val likedFilms: List<String> = emptyList(),
+    val dislikes: Int = 0,
 ) {
-    val weight: Int get() = shows.size
+    val weight: Double
+        get() = (shows.size + LIKED_KEYWORD_WEIGHT * likedFilms.size) * DISLIKE_DAMP.pow(dislikes)
 }
 
 data class TasteProfile(
@@ -173,6 +180,8 @@ data class TasteProfile(
     val keywords: List<ProfileKeyword>,
     /** Movie genre id to the share of seed shows (0..1) that map to it. */
     val genreShare: Map<Int, Double>,
+    /** Movie genre id to the rated films' lean, -1..1; see [genreLean]. */
+    val genreLean: Map<Int, Double> = emptyMap(),
 )
 
 /**
@@ -182,34 +191,76 @@ data class TasteProfile(
 const val PROFILE_KEYWORDS = 12
 
 /**
- * The keywords the seeds have in common, most widely shared first.
+ * The keywords the seeds have in common, most widely shared first, adjusted by the
+ * user's film ratings.
  *
  * Ties - nearly everything in a small library is tied at one - keep the order the keywords
  * were first met in, and the seeds arrive newest first, so what was followed most recently
- * wins. A show listing the same keyword twice counts once.
+ * wins. A show or film listing the same keyword twice counts once.
+ *
+ * Two quotas: [limit] keywords that at least one show carries, then up to [likedLimit]
+ * that only liked films carry. One list would never admit the second kind - a liked
+ * film's lone keyword weighs one, and a large library's twelfth-strongest weighs more -
+ * and those are exactly the keywords that let a like widen the list.
  */
 fun buildTasteProfile(
     seeds: List<ShowTaste>,
+    ratings: List<MovieRating> = emptyList(),
     limit: Int = PROFILE_KEYWORDS,
+    likedLimit: Int = LIKED_KEYWORDS,
 ): TasteProfile {
     val keywords = LinkedHashMap<Int, Keyword>()
     val shows = LinkedHashMap<Int, MutableList<String>>()
+    val liked = LinkedHashMap<Int, MutableList<String>>()
+    val dislikes = HashMap<Int, Int>()
 
-    for (seed in seeds) {
-        val seen = HashSet<Int>()
-        for (keyword in seed.keywords) {
-            if (keyword.name.lowercase() in GENERIC_KEYWORDS || !seen.add(keyword.id)) continue
-            keywords.putIfAbsent(keyword.id, keyword)
-            shows.getOrPut(keyword.id) { mutableListOf() }.add(seed.showName)
+    fun tally(
+        source: List<Keyword>,
+        record: (Keyword) -> Unit,
+    ) {
+        source
+            .filterNot { it.name.lowercase() in GENERIC_KEYWORDS }
+            .distinctBy { it.id }
+            .forEach(record)
+    }
+
+    seeds.forEach { seed ->
+        tally(seed.keywords) {
+            keywords.putIfAbsent(it.id, it)
+            shows.getOrPut(it.id) { mutableListOf() }.add(seed.showName)
+        }
+    }
+    ratings.forEach { rating ->
+        tally(rating.keywords.orEmpty()) {
+            if (rating.liked) {
+                keywords.putIfAbsent(it.id, it)
+                liked.getOrPut(it.id) { mutableListOf() }.add(rating.title)
+            } else {
+                dislikes.merge(it.id, 1, Int::plus)
+            }
         }
     }
 
-    val ranked =
-        shows
-            .map { (id, names) -> ProfileKeyword(keywords.getValue(id), names.toList()) }
-            // Stable, so first-met order survives as the tiebreak.
+    val all =
+        keywords.values.map {
+            ProfileKeyword(
+                keyword = it,
+                shows = shows[it.id].orEmpty(),
+                likedFilms = liked[it.id].orEmpty(),
+                dislikes = dislikes[it.id] ?: 0,
+            )
+        }
+    // Stable sorts throughout, so first-met order survives as the tiebreak.
+    val fromShows =
+        all.filter { it.shows.isNotEmpty() }.sortedByDescending { it.weight }.take(
+            limit,
+        )
+    val fromLikes =
+        all
+            .filter { it.shows.isEmpty() }
             .sortedByDescending { it.weight }
-            .take(limit)
+            .take(likedLimit)
+    val ranked = (fromShows + fromLikes).sortedByDescending { it.weight }
 
     val genreCounts = HashMap<Int, Int>()
     seeds.forEach { seed ->
@@ -222,7 +273,7 @@ fun buildTasteProfile(
             genreCounts.mapValues { (_, count) -> count.toDouble() / seeds.size }
         }
 
-    return TasteProfile(ranked, genreShare)
+    return TasteProfile(ranked, genreShare, genreLean(ratings))
 }
 
 /**
@@ -274,9 +325,15 @@ data class KeywordHits(
 /** A ranked suggestion, with what earned it its place. */
 data class MovieCandidate(
     val movie: MovieResult,
-    /** Matched profile keywords, strongest first. Never empty. */
+    /**
+     * Matched profile keywords, strongest first. Empty only for a film reached solely
+     * through a liked film's recommendations.
+     */
     val keywords: List<String>,
-    /** The library shows behind those keywords, most involved first. */
+    /**
+     * The library shows and liked films behind it, most involved first: shows and liked
+     * films carrying its keywords, then liked films that TMDB recommended it for.
+     */
     val becauseOf: List<String>,
     val score: Double,
 )
@@ -349,33 +406,44 @@ fun rankMovies(
     today: LocalDate,
     exclude: Set<Int> = emptySet(),
     limit: Int = SUGGESTION_POOL,
+    /** Recommendations for liked films; see `MovieFeedback.kt`. */
+    filmHits: List<FilmHits> = emptyList(),
 ): List<MovieCandidate> {
     val inProfile = profile.keywords.map { it.keyword.id }.toSet()
     val movies = LinkedHashMap<Int, MovieResult>()
-    val matched = LinkedHashMap<Int, MutableSet<Int>>()
+    val matched = HashMap<Int, MutableSet<Int>>()
+    val fromFilms = HashMap<Int, MutableSet<String>>()
+
+    fun eligible(results: List<MovieResult>) =
+        results.filter { movie ->
+            movie.id !in exclude && (options.genreId == null || options.genreId in movie.genreIds)
+        }
 
     for (hit in hits.filter { it.keywordId in inProfile }) {
-        val eligible =
-            hit.results.filter { movie ->
-                movie.id !in exclude &&
-                    (options.genreId == null || options.genreId in movie.genreIds)
-            }
-        for (movie in eligible) {
+        for (movie in eligible(hit.results)) {
             movies.putIfAbsent(movie.id, movie)
             // A set, so the same keyword's dated and undated batches count once.
             matched.getOrPut(movie.id) { HashSet() }.add(hit.keywordId)
         }
     }
+    for (hit in filmHits) {
+        for (movie in eligible(hit.results)) {
+            movies.putIfAbsent(movie.id, movie)
+            fromFilms.getOrPut(movie.id) { LinkedHashSet() }.add(hit.likedTitle)
+        }
+    }
 
     val pending =
-        matched
-            .map { (id, keywordIds) ->
-                val movie = movies.getValue(id)
+        movies.values
+            .map { movie ->
+                val keywordIds = matched[movie.id].orEmpty()
                 Scored(
                     movie = movie,
                     entries = profile.keywords.filter { it.keyword.id in keywordIds },
+                    likedSources = fromFilms[movie.id].orEmpty().toList(),
                     multiplier =
                         (1 + GENRE_WEIGHT * genreAffinity(movie, profile)) *
+                            genreFeedback(movie, profile) *
                             ratingFactor(movie, options) *
                             recencyFactor(movie, options, today),
                 )
@@ -384,20 +452,29 @@ fun rankMovies(
     return pickDiverse(pending, limit)
 }
 
-/** A film before placement: its matched keywords, and everything else as one factor. */
+/**
+ * A film before placement: its matched keywords, the liked films TMDB recommended it for,
+ * and everything else as one factor.
+ */
 private class Scored(
     val movie: MovieResult,
     /** In profile order, strongest first. */
     val entries: List<ProfileKeyword>,
+    val likedSources: List<String>,
     val multiplier: Double,
 ) {
     val rating: Double = weightedRating(movie.voteAverage, movie.voteCount)
 
-    /** The score given how many films each keyword has already placed. */
-    fun score(used: Map<Int, Int>): Double {
+    /** Each signal's key in the placement's usage count. */
+    val signals: List<String> =
+        entries.map { "k${it.keyword.id}" } + likedSources.map { "f$it" }
+
+    /** The score given how many films each signal has already placed. */
+    fun score(used: Map<String, Int>): Double {
+        val strengths = entries.map { it.weight } + likedSources.map { LIKED_FILM_WEIGHT }
         val pulls =
-            entries
-                .map { it.weight * REPEAT_DECAY.pow(used[it.keyword.id] ?: 0) }
+            strengths
+                .mapIndexed { i, weight -> weight * REPEAT_DECAY.pow(used[signals[i]] ?: 0) }
                 .sortedDescending()
         val keywordScore = pulls.withIndex().sumOf { (i, pull) -> pull * STACK_DECAY.pow(i) }
         return keywordScore * multiplier
@@ -417,18 +494,18 @@ private fun pickDiverse(
     pending: MutableList<Scored>,
     limit: Int,
 ): List<MovieCandidate> {
-    val used = HashMap<Int, Int>()
+    val used = HashMap<String, Int>()
     val picked = ArrayList<MovieCandidate>()
 
     while (pending.isNotEmpty() && picked.size < limit) {
         val (best, score) = pending.map { it to it.score(used) }.maxWith(placementOrder)
         pending.remove(best)
-        best.entries.forEach { used.merge(it.keyword.id, 1, Int::plus) }
+        best.signals.forEach { used.merge(it, 1, Int::plus) }
         picked +=
             MovieCandidate(
                 movie = best.movie,
                 keywords = best.entries.map { it.keyword.name },
-                becauseOf = showsBehind(best.entries),
+                becauseOf = (showsBehind(best.entries) + best.likedSources).distinct(),
                 score = score,
             )
     }
@@ -477,10 +554,12 @@ internal fun recencyFactor(
     return RECENCY_FLOOR + (1 - RECENCY_FLOOR) * 0.5.pow(years / RECENCY_HALF_LIFE_YEARS)
 }
 
-/** Shows behind the matched keywords, those behind more of them first. */
+/** Shows and liked films behind the matched keywords, those behind more of them first. */
 private fun showsBehind(entries: List<ProfileKeyword>): List<String> {
     val counts = LinkedHashMap<String, Int>()
-    entries.forEach { entry -> entry.shows.forEach { counts.merge(it, 1, Int::plus) } }
+    entries.forEach { entry ->
+        (entry.shows + entry.likedFilms).forEach { counts.merge(it, 1, Int::plus) }
+    }
     // Stable, so ties keep the profile's order.
     return counts.entries.sortedByDescending { it.value }.map { it.key }
 }

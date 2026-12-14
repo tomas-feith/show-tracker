@@ -458,4 +458,29 @@ class TmdbClientTest {
             enqueue("""{"id":1,"title":"X","runtime":0}""")
             assertNull(client.fetchMovie(v3Key, 1).runtime)
         }
+
+    @Test
+    fun `reads a film's keywords from the keywords list`() =
+        runTest {
+            enqueue("""{"id":157336,"keywords":[{"id":4379,"name":"time travel"}]}""")
+
+            assertEquals(listOf(4379), client.movieKeywords(v3Key, 157336).map { it.id })
+            assertEquals("/3/movie/157336/keywords", server.takeRequest().requestUrl?.encodedPath)
+        }
+
+    @Test
+    fun `reads a film's recommendations as films`() =
+        runTest {
+            enqueue(
+                """{"results":[{"id":27205,"title":"Inception","genre_ids":[28]},{"id":2,"adult":true}]}""",
+            )
+
+            val results = client.movieRecommendations(v3Key, 157336)
+
+            assertEquals(listOf("Inception"), results.map { it.title })
+            assertEquals(
+                "/3/movie/157336/recommendations",
+                server.takeRequest().requestUrl?.encodedPath,
+            )
+        }
 }

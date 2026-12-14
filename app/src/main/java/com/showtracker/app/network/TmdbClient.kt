@@ -304,6 +304,37 @@ class TmdbClient(
     ): Map<MovieQuery, Result<List<MovieResult>>> =
         fanOut(queries, concurrency) { discoverMovies(key, it) }
 
+    /** A film's keywords, stored with a rating so the ranking can learn from it offline. */
+    suspend fun movieKeywords(
+        key: String,
+        id: Int,
+    ): List<Keyword> =
+        request<MovieKeywordsResponse>(key, "/movie/$id/keywords")
+            .keywords
+            .filter { it.name.isNotBlank() }
+            .map { Keyword(it.id, it.name) }
+
+    /**
+     * TMDB's film-to-film recommendations, first page: the seed list for a liked film. The
+     * one recommender this tab can use directly, since a film is what it takes.
+     */
+    suspend fun movieRecommendations(
+        key: String,
+        id: Int,
+    ): List<MovieResult> =
+        request<MovieSearchResponse>(key, "/movie/$id/recommendations")
+            .results
+            .filterNot { it.adult }
+            .map { it.toDomain() }
+
+    /** Recommendations for many liked films, on the same terms as [fetchShows]. */
+    suspend fun fetchMovieRecommendations(
+        key: String,
+        ids: List<Int>,
+        concurrency: Int = DEFAULT_CONCURRENCY,
+    ): Map<Int, Result<List<MovieResult>>> =
+        fanOut(ids, concurrency) { movieRecommendations(key, it) }
+
     /** Full detail for one film, for the preview sheet. */
     suspend fun fetchMovie(
         key: String,
@@ -380,6 +411,12 @@ private data class KeywordsResponse(
 private data class RawKeyword(
     val id: Int,
     val name: String = "",
+)
+
+@Serializable
+private data class MovieKeywordsResponse(
+    /** The film endpoint's name for it; see [KeywordsResponse]. */
+    val keywords: List<RawKeyword> = emptyList(),
 )
 
 @Serializable

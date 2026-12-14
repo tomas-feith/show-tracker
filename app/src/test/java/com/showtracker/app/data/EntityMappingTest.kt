@@ -1,6 +1,8 @@
 package com.showtracker.app.data
 
 import com.showtracker.app.domain.EpisodeRef
+import com.showtracker.app.domain.Keyword
+import com.showtracker.app.domain.MovieRating
 import com.showtracker.app.domain.Season
 import com.showtracker.app.domain.TrackedShow
 import org.junit.Assert.assertEquals
@@ -176,5 +178,36 @@ class EntityMappingTest {
         val empty = show.copy(seasons = emptyList())
         assertEquals(emptyList<SeasonEntity>(), empty.toSeasonEntities())
         assertEquals(emptyList<Season>(), roundTrip(empty).seasons)
+    }
+
+    @Test
+    fun `a movie rating survives the round trip, keywords included`() {
+        val rating =
+            MovieRating(
+                id = 157336,
+                title = "Interstellar",
+                liked = true,
+                genreIds = listOf(12, 18, 878),
+                keywords = listOf(Keyword(4379, "time travel"), Keyword(9882, "space")),
+                ratedAt = "2026-12-14T10:00:00Z",
+            )
+
+        assertEquals(rating, rating.toEntity().toDomain())
+    }
+
+    @Test
+    fun `unfetched keywords stay distinct from none`() {
+        // Null is "ask TMDB again on the next load"; empty is "TMDB has none". Collapsing
+        // them would either refetch for ever or never fill a rating saved offline.
+        val base = MovieRating(1, "X", liked = false)
+        assertNull(base.toEntity().toDomain().keywords)
+        assertEquals(
+            emptyList<Keyword>(),
+            base
+                .copy(keywords = emptyList())
+                .toEntity()
+                .toDomain()
+                .keywords,
+        )
     }
 }

@@ -13,12 +13,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -41,6 +45,7 @@ import com.showtracker.app.domain.formatMovieRuntime
 import com.showtracker.app.ui.components.Poster
 import com.showtracker.app.ui.components.ResultRow
 import com.showtracker.app.ui.components.ScoreTag
+import com.showtracker.app.ui.theme.Accent
 import com.showtracker.app.ui.theme.Danger
 import com.showtracker.app.ui.theme.Surface
 import com.showtracker.app.ui.theme.TextFaint
@@ -78,26 +83,68 @@ fun MoviesTab(viewModel: MoviesViewModel) {
             key = { it.movie.id },
         ) { candidate ->
             val reason = describeMovieReason(candidate)
-            ResultRow(
-                name = candidate.movie.title,
-                posterPath = candidate.movie.posterPath,
-                subtitle =
-                    listOfNotNull(candidate.movie.releaseDate?.take(YEAR_LENGTH), reason)
-                        .joinToString(" - "),
-                tracked = false,
-                onClick = { viewModel.openPreview(candidate.movie, reason) },
-                voteAverage = candidate.movie.voteAverage,
-                voteCount = candidate.movie.voteCount,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ResultRow(
+                    name = candidate.movie.title,
+                    posterPath = candidate.movie.posterPath,
+                    subtitle =
+                        listOfNotNull(candidate.movie.releaseDate?.take(YEAR_LENGTH), reason)
+                            .joinToString(" - "),
+                    tracked = false,
+                    onClick = { viewModel.openPreview(candidate.movie, reason) },
+                    voteAverage = candidate.movie.voteAverage,
+                    voteCount = candidate.movie.voteCount,
+                    modifier = Modifier.weight(1f),
+                )
+                Thumbs(
+                    rating = state.ratings[candidate.movie.id],
+                    onLike = { viewModel.like(candidate.movie) },
+                    onDislike = { viewModel.dislike(candidate.movie) },
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+            }
         }
     }
 
     preview?.let { showing ->
         MoviePreviewSheet(
             preview = showing,
+            rating = state.ratings[showing.movie.id],
+            onLike = { viewModel.like(showing.movie) },
+            onDislike = { viewModel.dislike(showing.movie) },
             onDismissMovie = { viewModel.dismiss(showing.movie.id) },
             onClose = viewModel::closePreview,
         )
+    }
+}
+
+/**
+ * Thumb up and thumb down. Up is a toggle and leaves the film where it is; down hides it,
+ * so it has no "on" state to draw - the row is gone by the time it would show.
+ */
+@Composable
+private fun Thumbs(
+    rating: Boolean?,
+    onLike: () -> Unit,
+    onDislike: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val liked = rating == true
+    Column(modifier) {
+        IconButton(onClick = onLike) {
+            Icon(
+                if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                contentDescription = if (liked) "Liked; tap to undo" else "Like",
+                tint = if (liked) Accent else TextMuted,
+            )
+        }
+        IconButton(onClick = onDislike) {
+            Icon(
+                Icons.Outlined.ThumbDown,
+                contentDescription = "Dislike and hide",
+                tint = TextMuted,
+            )
+        }
     }
 }
 
@@ -174,6 +221,9 @@ private fun OptionsRow(
 @Composable
 private fun MoviePreviewSheet(
     preview: MoviePreview,
+    rating: Boolean?,
+    onLike: () -> Unit,
+    onDislike: () -> Unit,
     onDismissMovie: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -267,12 +317,30 @@ private fun MoviePreviewSheet(
                 }
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onLike, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        if (rating == true) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                        contentDescription = null,
+                        tint = if (rating == true) Accent else TextMuted,
+                    )
+                    Text(
+                        if (rating == true) "  Liked" else "  Like",
+                        color = if (rating == true) Accent else TextMuted,
+                    )
+                }
+                OutlinedButton(onClick = onDislike, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.ThumbDown, contentDescription = null, tint = TextMuted)
+                    Text("  Dislike", color = TextMuted)
+                }
+            }
             OutlinedButton(onClick = onDismissMovie, modifier = Modifier.fillMaxWidth()) {
                 Text("Not interested / seen it", color = TextMuted)
             }
             Text(
-                "Hides this film from suggestions for good. Settings lists what is hidden if " +
-                    "you change your mind.",
+                "Thumbs teach the suggestions what you like, from the next refresh; a dislike " +
+                    "also hides the film. \"Not interested\" just hides it. Settings lists " +
+                    "both if you change your mind.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextFaint,
             )

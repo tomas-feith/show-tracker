@@ -1,6 +1,8 @@
 package com.showtracker.app.data
 
+import com.showtracker.app.domain.Keyword
 import com.showtracker.app.domain.MovieOptions
+import com.showtracker.app.domain.MovieRating
 import com.showtracker.app.domain.TrackedShow
 import kotlinx.coroutines.flow.Flow
 
@@ -45,6 +47,19 @@ interface MovieLibrary {
         title: String,
         at: String,
     )
+
+    /** Every thumb, newest first. */
+    suspend fun movieRatings(): List<MovieRating>
+
+    /** Replaces any earlier rating of the same film. */
+    suspend fun rateMovie(rating: MovieRating)
+
+    suspend fun setMovieRatingKeywords(
+        id: Int,
+        keywords: List<Keyword>,
+    )
+
+    suspend fun forgetMovieRating(id: Int)
 }
 
 /** The movie tab's chips, remembered between sessions. */
