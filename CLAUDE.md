@@ -71,7 +71,7 @@ Built since, beyond the original phases:
   (`notify/BackupWorker`) covers going back to how the library looked before a
   mistake: a dated JSON written daily into a folder the user picks through SAF,
   keeping the last 14.
-- **Schema is at version 6.** 2 added `inProgressSeason`, 3 added
+- **Schema is at version 7.** 2 added `inProgressSeason`, 3 added
   `shows.overview` and the `dismissed` table, 4 added `dismissed.name`, 5 added
   the show metadata TMDB already sends on `/tv/{id}` and the client used to
   discard: `voteAverage`/`voteCount`, `genres`, `episodeRunTime`, `type` and
@@ -87,7 +87,9 @@ Built since, beyond the original phases:
   6 added `shows.favourite`, the user's star. It is the third column TMDB is not
   the source of - with `watchedThroughSeason` and `inProgressSeason` - so the
   export carries it (nothing could refetch it), and `BACKFILL_VERSION` was
-  deliberately *not* bumped for it.
+  deliberately *not* bumped for it. 7 added `dismissed_movies`, the films hidden
+  from the Movies tab - its own table because TMDB's show and movie ids are separate,
+  overlapping sequences, so sharing `dismissed` would let hiding a film hide a show.
 - **A refresh writes only the columns TMDB owns** (`RefreshedShow`, a Room
   partial update). It reads the library, spends seconds in TMDB, then writes
   back - so a whole-row upsert silently reverted anything the user did in
@@ -116,6 +118,21 @@ Built since, beyond the original phases:
   in common wins every tie and five favourites change nothing. Each seeded tab
   keeps its own ranked pool and page; a dismissal sweeps both, since it is about
   the show and not the tab it was seen on.
+
+- **The "Movies" discovery tab** (`ui/discover/MoviesViewModel`, `domain/MovieRecommend.kt`)
+  suggests films from the shows; nothing about films is tracked, only the hides. TMDB has
+  no show-to-film endpoint, so the bridge is keywords, which share ids across TV and
+  film: `/tv/{id}/keywords` per seed show, pooled into a profile weighted by how many shows
+  carry each keyword (production keywords such as "based on novel or book" dropped), then
+  one `/discover/movie?with_keywords=` request per top keyword, sorted by vote count.
+  Films are scored by summed keyword weight, scaled by genre affinity (TV genres mapped
+  onto film genres by name), rating and, optionally, recency. "Favour recent" adds a
+  second dated query per keyword, because a vote-count sort otherwise never fetches a
+  recent film for the weighting to promote. Options are chips persisted in `Settings`; the
+  genre is the only hard filter. Keywords are cached per show for the session and discover
+  results per `MovieQuery`, so a chip change re-asks only what it changed. It is its own
+  ViewModel - `DiscoverViewModel` only records that the tab is selected - and its own
+  repository (`MovieRepository`), since none of this is library data.
 
 Five things that are not obvious from the code:
 

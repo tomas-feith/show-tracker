@@ -14,6 +14,7 @@ import com.showtracker.app.ui.detail.DetailScreen
 import com.showtracker.app.ui.detail.ShowDetailViewModel
 import com.showtracker.app.ui.discover.DiscoverScreen
 import com.showtracker.app.ui.discover.DiscoverViewModel
+import com.showtracker.app.ui.discover.MoviesViewModel
 import com.showtracker.app.ui.library.LibraryScreen
 import com.showtracker.app.ui.search.SearchScreen
 import com.showtracker.app.ui.search.SearchViewModel
@@ -44,6 +45,8 @@ fun ShowTrackerNavHost(
     // Rebuilding them per visit would mean one TMDB request per followed show every time.
     val discoverViewModel: DiscoverViewModel =
         viewModel(factory = DiscoverViewModel.factory(container))
+    val moviesViewModel: MoviesViewModel =
+        viewModel(factory = MoviesViewModel.factory(container))
 
     // Refresh when the app comes to the foreground, not only on first composition. The
     // periodic worker is best-effort, so this is what actually keeps the library current.
@@ -76,6 +79,7 @@ fun ShowTrackerNavHost(
         composable(Routes.DISCOVER) {
             DiscoverScreen(
                 viewModel = discoverViewModel,
+                moviesViewModel = moviesViewModel,
                 libraryViewModel = libraryViewModel,
                 onBack = { navController.popBackStack() },
             )

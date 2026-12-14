@@ -1,0 +1,256 @@
+package com.showtracker.app.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class MovieRecommendTest {
+    private val today = LocalDate.of(2026, 12, 14)
+
+    private val timeTravel = Keyword(1, "time travel")
+    private val dystopia = Keyword(2, "dystopia")
+    private val heist = Keyword(3, "heist")
+    private val adapted = Keyword(4, "based on novel or book")
+
+    private fun movie(
+        id: Int,
+        voteAverage: Double = 7.0,
+        voteCount: Int = 1000,
+        releaseDate: String? = "2010-01-01",
+        genreIds: List<Int> = emptyList(),
+    ) = MovieResult(
+        id = id,
+        title = "Movie $id",
+        releaseDate = releaseDate,
+        voteAverage = voteAverage,
+        voteCount = voteCount,
+        genreIds = genreIds,
+    )
+
+    private val profile =
+        buildTasteProfile(
+            listOf(
+                ShowTaste("Dark", listOf(timeTravel, dystopia)),
+                ShowTaste("1899", listOf(timeTravel)),
+                ShowTaste("Lupin", listOf(heist)),
+            ),
+        )
+
+    @Test
+    fun `keywords shared by more shows rank first, ties in first-met order`() {
+        assertEquals(
+            listOf("time travel", "dystopia", "heist"),
+            profile.keywords.map { it.keyword.name },
+        )
+        assertEquals(listOf("Dark", "1899"), profile.keywords.first().shows)
+    }
+
+    @Test
+    fun `keywords about how a title was made are left out of the profile`() {
+        // Otherwise "based on novel or book" tops nearly every library and drags in
+        // whatever famous adaptation TMDB has, regardless of subject.
+        val withNoise =
+            buildTasteProfile(
+                listOf(
+                    ShowTaste("A", listOf(adapted, heist)),
+                    ShowTaste("B", listOf(adapted)),
+                ),
+            )
+
+        assertEquals(listOf("heist"), withNoise.keywords.map { it.keyword.name })
+    }
+
+    @Test
+    fun `a show listing a keyword twice counts once`() {
+        val doubled = buildTasteProfile(listOf(ShowTaste("A", listOf(heist, heist))))
+        assertEquals(1, doubled.keywords.single().weight)
+    }
+
+    @Test
+    fun `tv genres map onto movie genres, split where tv folds two together`() {
+        assertEquals(setOf(878, 14, 18), movieGenresFor(listOf("Sci-Fi & Fantasy", "Drama")))
+        assertTrue("reality has no film equivalent", movieGenresFor(listOf("Reality")).isEmpty())
+    }
+
+    @Test
+    fun `a film reached through more widely shared keywords ranks higher`() {
+        val ranked =
+            rankMovies(
+                profile,
+                listOf(
+                    KeywordHits(1, listOf(movie(10), movie(11))),
+                    KeywordHits(3, listOf(movie(12))),
+                    KeywordHits(2, listOf(movie(11))),
+                ),
+                MovieOptions(),
+                today,
+            )
+
+        // 11: time travel (2) + dystopia (1); 10: time travel (2); 12: heist (1).
+        assertEquals(listOf(11, 10, 12), ranked.map { it.movie.id })
+        assertEquals(listOf("time travel", "dystopia"), ranked.first().keywords)
+        assertEquals(listOf("Dark", "1899"), ranked.first().becauseOf)
+    }
+
+    @Test
+    fun `the same keyword's dated and undated batches count once`() {
+        val ranked =
+            rankMovies(
+                profile,
+                listOf(
+                    KeywordHits(3, listOf(movie(10))),
+                    KeywordHits(3, listOf(movie(10))),
+                    KeywordHits(1, listOf(movie(11))),
+                ),
+                MovieOptions(),
+                today,
+            )
+
+        assertEquals(listOf(11, 10), ranked.map { it.movie.id })
+    }
+
+    @Test
+    fun `dismissed films and films outside the chosen genre are dropped`() {
+        val ranked =
+            rankMovies(
+                profile,
+                listOf(
+                    KeywordHits(
+                        1,
+                        listOf(
+                            movie(10, genreIds = listOf(18)),
+                            movie(11, genreIds = listOf(35)),
+                            movie(12, genreIds = listOf(18, 35)),
+                        ),
+                    ),
+                ),
+                MovieOptions(genreId = 18),
+                today,
+                exclude = setOf(12),
+            )
+
+        assertEquals(listOf(10), ranked.map { it.movie.id })
+    }
+
+    @Test
+    fun `favouring highly rated films promotes a better film over a closer match`() {
+        // 10 matches two keywords' worth of weight but is mediocre; 11 matches one and is
+        // excellent. Plain ranking trusts the match; the preference trusts the score.
+        val hits =
+            listOf(
+                KeywordHits(1, listOf(movie(10, voteAverage = 5.5))),
+                KeywordHits(3, listOf(movie(10, voteAverage = 5.5), movie(11, voteAverage = 8.6))),
+            )
+
+        val plain = rankMovies(profile, hits, MovieOptions(), today)
+        val rated = rankMovies(profile, hits, MovieOptions(preferHighlyRated = true), today)
+
+        assertEquals(10, plain.first().movie.id)
+        assertEquals(11, rated.first().movie.id)
+    }
+
+    @Test
+    fun `favouring recent films promotes a new release over an old one`() {
+        val hits =
+            listOf(
+                KeywordHits(
+                    1,
+                    listOf(
+                        movie(10, voteAverage = 7.5, releaseDate = "1985-07-03"),
+                        movie(11, voteAverage = 7.0, releaseDate = "2025-03-01"),
+                    ),
+                ),
+            )
+
+        val plain = rankMovies(profile, hits, MovieOptions(), today)
+        val recent = rankMovies(profile, hits, MovieOptions(preferRecent = true), today)
+
+        assertEquals(10, plain.first().movie.id)
+        assertEquals(11, recent.first().movie.id)
+    }
+
+    @Test
+    fun `recency is a weighting with a floor, and off means neutral`() {
+        val on = MovieOptions(preferRecent = true)
+        assertEquals(
+            1.0,
+            recencyFactor(movie(1, releaseDate = "1950-01-01"), MovieOptions(), today),
+            0.0,
+        )
+        assertEquals(1.0, recencyFactor(movie(1, releaseDate = "2026-12-14"), on, today), 1e-9)
+        assertEquals(0.3, recencyFactor(movie(1, releaseDate = null), on, today), 1e-9)
+        val old = recencyFactor(movie(1, releaseDate = "1950-01-01"), on, today)
+        assertTrue("an old film is demoted, not buried", old > 0.3 && old < 0.31)
+    }
+
+    @Test
+    fun `genre affinity lifts a film in the library's genres`() {
+        val dramaLibrary =
+            buildTasteProfile(
+                listOf(
+                    ShowTaste("A", listOf(heist), genres = listOf("Drama")),
+                    ShowTaste("B", listOf(heist), genres = listOf("Drama")),
+                ),
+            )
+        val ranked =
+            rankMovies(
+                dramaLibrary,
+                listOf(
+                    KeywordHits(
+                        3,
+                        listOf(
+                            movie(10, genreIds = listOf(35)),
+                            movie(11, genreIds = listOf(18)),
+                        ),
+                    ),
+                ),
+                MovieOptions(),
+                today,
+            )
+
+        assertEquals(11, ranked.first().movie.id)
+    }
+
+    @Test
+    fun `queries ask each keyword once, or twice with recent on`() {
+        val plain = movieQueries(profile, MovieOptions(genreId = 18), today)
+        assertEquals(3, plain.size)
+        assertTrue(plain.all { it.genreId == 18 && it.releasedAfter == null })
+
+        val recent = movieQueries(profile, MovieOptions(preferRecent = true), today)
+        assertEquals(6, recent.size)
+        assertEquals(3, recent.count { it.releasedAfter == "2018-12-14" })
+    }
+
+    @Test
+    fun `the reason names two keywords and two shows`() {
+        val candidate =
+            MovieCandidate(
+                movie(1),
+                keywords = listOf("time travel", "dystopia", "heist"),
+                becauseOf = listOf("Dark", "1899", "Lupin", "Severance"),
+                score = 1.0,
+            )
+
+        assertEquals(
+            "Time travel, dystopia - like Dark, 1899 and 2 others",
+            describeMovieReason(candidate),
+        )
+        assertEquals(
+            "Heist - like Lupin",
+            describeMovieReason(
+                candidate.copy(keywords = listOf("heist"), becauseOf = listOf("Lupin")),
+            ),
+        )
+    }
+
+    @Test
+    fun `runtimes read as hours and minutes`() {
+        assertEquals("2h 49m", formatMovieRuntime(169))
+        assertEquals("52m", formatMovieRuntime(52))
+        assertEquals("2h", formatMovieRuntime(120))
+        assertEquals(null, formatMovieRuntime(0))
+        assertEquals(null, formatMovieRuntime(null))
+    }
+}

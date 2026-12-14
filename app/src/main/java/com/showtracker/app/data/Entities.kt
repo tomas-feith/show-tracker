@@ -312,5 +312,22 @@ data class DismissedEntity(
     val dismissedAt: String,
 )
 
+/**
+ * A suggested movie the user said no to - or has already seen, which from the tab's point
+ * of view is the same answer.
+ *
+ * Not a column on `dismissed`: show and movie ids are separate TMDB sequences that overlap,
+ * so a shared table keyed by id would let hiding a film silently hide an unrelated show.
+ * Added at schema version 7. Movies are never tracked, so this is the only movie data the
+ * app keeps.
+ */
+@Entity(tableName = "dismissed_movies")
+data class DismissedMovieEntity(
+    @PrimaryKey val id: Int,
+    /** Stored for the same reason as [DismissedEntity.name]: an un-hide list needs names. */
+    val title: String,
+    val dismissedAt: String,
+)
+
 fun TrackedShow.toSeasonEntities(): List<SeasonEntity> =
     seasons.map { SeasonEntity(id, it.seasonNumber, it.name, it.airDate, it.episodeCount) }

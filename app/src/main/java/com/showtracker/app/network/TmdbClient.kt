@@ -1,6 +1,10 @@
 package com.showtracker.app.network
 
 import com.showtracker.app.domain.EpisodeRef
+import com.showtracker.app.domain.Keyword
+import com.showtracker.app.domain.MovieDetail
+import com.showtracker.app.domain.MovieQuery
+import com.showtracker.app.domain.MovieResult
 import com.showtracker.app.domain.SearchResult
 import com.showtracker.app.domain.Season
 import com.showtracker.app.domain.ShowDetail
@@ -85,6 +89,12 @@ class TmdbClient(
     companion object {
         /** How many shows a library refresh fetches at once. */
         const val DEFAULT_CONCURRENCY = 5
+
+        /**
+         * The fewest votes a film needs to be suggested. Below it a score means little and
+         * the title is usually something nobody could find to watch anyway.
+         */
+        const val MIN_MOVIE_VOTES = 100
 
         /** The `/trending` time window. TMDB also accepts "day"; see [trendingShows]. */
         const val TRENDING_WEEK = "week"
@@ -235,12 +245,77 @@ class TmdbClient(
     ): Map<Int, Result<List<SearchResult>>> =
         fanOut(ids, concurrency) { recommendationsFor(key, it) }
 
-    /** The shared bounded fan-out. See [fetchShows] for why it is shaped this way. */
-    private suspend fun <T> fanOut(
+    /**
+     * TMDB's keywords for one show.
+     *
+     * The bridge from television to film: keyword ids are shared across the two, which
+     * genres only partly are and recommendations are not at all. See `MovieRecommend.kt`.
+     */
+    suspend fun keywordsFor(
+        key: String,
+        showId: Int,
+    ): List<Keyword> =
+        request<KeywordsResponse>(key, "/tv/$showId/keywords")
+            .results
+            .filter { it.name.isNotBlank() }
+            .map { Keyword(it.id, it.name) }
+
+    /** Keywords for many shows, on the same terms as [fetchShows]. */
+    suspend fun fetchKeywords(
+        key: String,
         ids: List<Int>,
+        concurrency: Int = DEFAULT_CONCURRENCY,
+    ): Map<Int, Result<List<Keyword>>> = fanOut(ids, concurrency) { keywordsFor(key, it) }
+
+    /**
+     * The first page of films carrying one keyword, most-voted first.
+     *
+     * Most-voted rather than TMDB's default popularity, because popularity is this week's
+     * traffic and would turn every keyword into a list of current releases; vote count is
+     * closer to "films people have actually seen and can find". "Recent" asks a second,
+     * dated, query rather than re-sorting - see `movieQueries`.
+     */
+    suspend fun discoverMovies(
+        key: String,
+        query: MovieQuery,
+    ): List<MovieResult> {
+        val params =
+            buildMap {
+                put("with_keywords", query.keywordId.toString())
+                put("sort_by", "vote_count.desc")
+                put("vote_count.gte", MIN_MOVIE_VOTES.toString())
+                put("include_adult", "false")
+                put("include_video", "false")
+                put("page", "1")
+                query.genreId?.let { put("with_genres", it.toString()) }
+                query.releasedAfter?.let { put("primary_release_date.gte", it) }
+            }
+        return request<MovieSearchResponse>(key, "/discover/movie", params)
+            .results
+            .filterNot { it.adult }
+            .map { it.toDomain() }
+    }
+
+    /** Many discover queries, on the same terms as [fetchShows]. */
+    suspend fun fetchDiscoverMovies(
+        key: String,
+        queries: List<MovieQuery>,
+        concurrency: Int = DEFAULT_CONCURRENCY,
+    ): Map<MovieQuery, Result<List<MovieResult>>> =
+        fanOut(queries, concurrency) { discoverMovies(key, it) }
+
+    /** Full detail for one film, for the preview sheet. */
+    suspend fun fetchMovie(
+        key: String,
+        id: Int,
+    ): MovieDetail = request<MovieDetailResponse>(key, "/movie/$id").toDomain()
+
+    /** The shared bounded fan-out. See [fetchShows] for why it is shaped this way. */
+    private suspend fun <K, T> fanOut(
+        ids: List<K>,
         concurrency: Int,
-        fetch: suspend (Int) -> T,
-    ): Map<Int, Result<T>> =
+        fetch: suspend (K) -> T,
+    ): Map<K, Result<T>> =
         coroutineScope {
             val gate = Semaphore(concurrency.coerceAtLeast(1))
             ids
@@ -290,6 +365,77 @@ private data class SearchItem(
             overview = overview,
             posterPath = posterPath,
             firstAirDate = cleanDate(firstAirDate),
+            voteAverage = voteAverage,
+            voteCount = voteCount,
+        )
+}
+
+@Serializable
+private data class KeywordsResponse(
+    /** `/tv/{id}/keywords` calls the list `results`; the movie endpoint says `keywords`. */
+    val results: List<RawKeyword> = emptyList(),
+)
+
+@Serializable
+private data class RawKeyword(
+    val id: Int,
+    val name: String = "",
+)
+
+@Serializable
+private data class MovieSearchResponse(
+    val results: List<MovieItem> = emptyList(),
+)
+
+@Serializable
+private data class MovieItem(
+    val id: Int,
+    val title: String = "",
+    val overview: String = "",
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("release_date") val releaseDate: String? = null,
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+    @SerialName("vote_count") val voteCount: Int = 0,
+    @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
+    val adult: Boolean = false,
+) {
+    fun toDomain(): MovieResult =
+        MovieResult(
+            id = id,
+            title = title,
+            overview = overview,
+            posterPath = posterPath,
+            releaseDate = cleanDate(releaseDate),
+            voteAverage = voteAverage,
+            voteCount = voteCount,
+            genreIds = genreIds,
+        )
+}
+
+@Serializable
+private data class MovieDetailResponse(
+    val id: Int,
+    val title: String = "",
+    val overview: String = "",
+    val tagline: String = "",
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("release_date") val releaseDate: String? = null,
+    val runtime: Int? = null,
+    val genres: List<RawGenre> = emptyList(),
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+    @SerialName("vote_count") val voteCount: Int = 0,
+) {
+    fun toDomain(): MovieDetail =
+        MovieDetail(
+            id = id,
+            title = title,
+            overview = overview,
+            tagline = tagline,
+            posterPath = posterPath,
+            releaseDate = cleanDate(releaseDate),
+            // TMDB writes 0 for unknown; see MovieDetail.runtime.
+            runtime = runtime?.takeIf { it > 0 },
+            genres = genres.mapNotNull { it.name.takeIf(String::isNotBlank) },
             voteAverage = voteAverage,
             voteCount = voteCount,
         )

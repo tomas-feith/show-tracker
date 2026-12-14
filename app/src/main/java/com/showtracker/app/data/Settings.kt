@@ -3,11 +3,13 @@ package com.showtracker.app.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.showtracker.app.domain.LibrarySort
+import com.showtracker.app.domain.MovieOptions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -31,7 +33,8 @@ private val Context.settingsStore: DataStore<Preferences> by preferencesDataStor
 
 class Settings(
     private val context: Context,
-) : ApiKeySource {
+) : ApiKeySource,
+    MovieOptionsStore {
     private companion object {
         val API_KEY = stringPreferencesKey("tmdb_api_key")
         val LAST_CHECKED_AT = stringPreferencesKey("last_checked_at")
@@ -40,6 +43,12 @@ class Settings(
         val LAST_BACKUP_ERROR = stringPreferencesKey("last_backup_error")
         val BACKFILLED_VERSION = intPreferencesKey("backfilled_schema_version")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
+        val MOVIE_FAVOURITES_ONLY = booleanPreferencesKey("movie_favourites_only")
+        val MOVIE_PREFER_RECENT = booleanPreferencesKey("movie_prefer_recent")
+        val MOVIE_PREFER_RATED = booleanPreferencesKey("movie_prefer_rated")
+
+        /** Absent means any genre. */
+        val MOVIE_GENRE = intPreferencesKey("movie_genre")
     }
 
     override val apiKey: Flow<String?> = context.settingsStore.data.map { it[API_KEY] }
@@ -94,6 +103,32 @@ class Settings(
                 LibrarySort.entries.firstOrNull { it.name == stored }
             } ?: LibrarySort.ATTENTION
         }
+
+    /**
+     * The movie tab's chips.
+     *
+     * Persisted for the same reason as [librarySort]: "only dramas, newest first" is how
+     * someone wants the tab to look, not a question they mean to ask once.
+     */
+    override val movieOptions: Flow<MovieOptions> =
+        context.settingsStore.data.map { prefs ->
+            MovieOptions(
+                favouritesOnly = prefs[MOVIE_FAVOURITES_ONLY] ?: false,
+                preferRecent = prefs[MOVIE_PREFER_RECENT] ?: false,
+                preferHighlyRated = prefs[MOVIE_PREFER_RATED] ?: false,
+                genreId = prefs[MOVIE_GENRE],
+            )
+        }
+
+    override suspend fun setMovieOptions(options: MovieOptions) {
+        context.settingsStore.edit {
+            it[MOVIE_FAVOURITES_ONLY] = options.favouritesOnly
+            it[MOVIE_PREFER_RECENT] = options.preferRecent
+            it[MOVIE_PREFER_RATED] = options.preferHighlyRated
+            val genre = options.genreId
+            if (genre == null) it.remove(MOVIE_GENRE) else it[MOVIE_GENRE] = genre
+        }
+    }
 
     /** A one-shot read, for a background worker that has no reason to observe. */
     suspend fun currentApiKey(): String? = apiKey.first()

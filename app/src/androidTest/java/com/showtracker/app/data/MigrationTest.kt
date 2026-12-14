@@ -234,6 +234,49 @@ class MigrationTest {
         }
     }
 
+    /**
+     * The movie dismissals table arrives empty and leaves the shows, and the show
+     * dismissals, exactly as they were.
+     */
+    @Test
+    @Throws(IOException::class)
+    fun addingDismissedMoviesKeepsExistingData() {
+        helper.createDatabase(TEST_DB, 6).use { db ->
+            db.execSQL(
+                """
+                INSERT INTO shows
+                    (id, name, overview, posterPath, firstAirDate, status,
+                     watchedThroughSeason, inProgressSeason, knownAiredSeason,
+                     addedAt, lastCheckedAt, voteAverage, voteCount, genres,
+                     episodeRunTime, type, numberOfEpisodes, favourite)
+                VALUES (1, 'Shōgun', 'An overview.', NULL, '2024-02-27', 'Returning Series',
+                        3, 4, 4, '2026-01-05T10:00:00.000Z', NULL, 8.4, 4321, 'Drama',
+                        55, 'Miniseries', 10, 1)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "INSERT INTO dismissed (id, name, dismissedAt) " +
+                    "VALUES (9, 'Hidden show', '2026-02-01T00:00:00Z')",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 7, true, *MIGRATIONS)
+
+        db.query("SELECT watchedThroughSeason, favourite FROM shows WHERE id = 1").use { cursor ->
+            assertTrue("the row did not survive the migration", cursor.moveToFirst())
+            assertEquals("watch progress was disturbed", 3, cursor.getInt(0))
+            assertEquals("the star was disturbed", 1, cursor.getInt(1))
+        }
+        db.query("SELECT name FROM dismissed WHERE id = 9").use { cursor ->
+            assertTrue("a show dismissal was lost", cursor.moveToFirst())
+            assertEquals("Hidden show", cursor.getString(0))
+        }
+        db.query("SELECT COUNT(*) FROM dismissed_movies").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+    }
+
     @Test
     @Throws(IOException::class)
     fun currentSchemaOpensCleanly() {
@@ -241,6 +284,7 @@ class MigrationTest {
             assertTrue("shows table missing", db.hasTable("shows"))
             assertTrue("seasons table missing", db.hasTable("seasons"))
             assertTrue("dismissed table missing", db.hasTable("dismissed"))
+            assertTrue("dismissed_movies table missing", db.hasTable("dismissed_movies"))
         }
     }
 

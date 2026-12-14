@@ -28,19 +28,23 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 
 /**
- * The three ways in.
+ * The four ways in.
  *
  * Declared in the order the tabs are drawn: the row reads the ordinal, so moving one here
  * moves it on screen.
+ *
+ * [MOVIES] is drawn here but owned by [MoviesViewModel]; this ViewModel only records that it
+ * is the selected tab and otherwise ignores it.
  */
 enum class DiscoverTab {
     FOR_YOU,
     FAVOURITES,
     TRENDING,
+    MOVIES,
     ;
 
     /** Whether this tab is built from library shows, and so has a pool to page through. */
-    val seeded: Boolean get() = this != TRENDING
+    val seeded: Boolean get() = this == FOR_YOU || this == FAVOURITES
 }
 
 /**
@@ -168,6 +172,8 @@ class DiscoverViewModel(
         tab: DiscoverTab = _state.value.tab,
         force: Boolean = false,
     ) {
+        // Loaded by MoviesViewModel; see DiscoverTab.
+        if (tab == DiscoverTab.MOVIES) return
         val current = dataFor(tab)
         if (current.loading || (current.loaded && !force)) return
 
@@ -529,6 +535,10 @@ class DiscoverViewModel(
                         trending = state.trending.withStatus(block(state.trending.status())),
                     )
                 }
+
+                DiscoverTab.MOVIES -> {
+                    state
+                }
             }
         }
     }
@@ -538,6 +548,7 @@ class DiscoverViewModel(
             DiscoverTab.FOR_YOU -> _state.value.forYou
             DiscoverTab.FAVOURITES -> _state.value.favourites
             DiscoverTab.TRENDING -> _state.value.trending
+            DiscoverTab.MOVIES -> TabData<Unit>()
         }
 
     companion object {
@@ -556,8 +567,8 @@ class DiscoverViewModel(
 
                 DiscoverTab.FAVOURITES -> state.favourites
 
-                // Unreachable: trending holds no candidates and has no pool to page.
-                DiscoverTab.TRENDING -> TabData()
+                // Unreachable: neither holds show candidates or has a pool here to page.
+                DiscoverTab.TRENDING, DiscoverTab.MOVIES -> TabData()
             }
 
         private fun withCandidates(
@@ -568,7 +579,7 @@ class DiscoverViewModel(
             when (tab) {
                 DiscoverTab.FOR_YOU -> state.copy(forYou = data)
                 DiscoverTab.FAVOURITES -> state.copy(favourites = data)
-                DiscoverTab.TRENDING -> state
+                DiscoverTab.TRENDING, DiscoverTab.MOVIES -> state
             }
 
         /** What the tab says when it showed a list built from an incomplete set of seeds. */

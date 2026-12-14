@@ -1,5 +1,6 @@
 package com.showtracker.app.data
 
+import com.showtracker.app.domain.MovieOptions
 import com.showtracker.app.domain.TrackedShow
 import kotlinx.coroutines.flow.Flow
 
@@ -31,4 +32,24 @@ interface DiscoverLibrary {
         name: String,
         at: String,
     )
+}
+
+/** What the movie tab needs from the library: the shows to profile, and its own hides. */
+interface MovieLibrary {
+    suspend fun all(): List<TrackedShow>
+
+    suspend fun dismissedMovieIds(): Set<Int>
+
+    suspend fun dismissMovie(
+        id: Int,
+        title: String,
+        at: String,
+    )
+}
+
+/** The movie tab's chips, remembered between sessions. */
+interface MovieOptionsStore {
+    val movieOptions: Flow<MovieOptions>
+
+    suspend fun setMovieOptions(options: MovieOptions)
 }
