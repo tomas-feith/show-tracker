@@ -68,10 +68,20 @@ class MoviesViewModelTest {
         val dismissals = mutableListOf<Pair<Int, String>>()
         val ratings = LinkedHashMap(initialRatings.associateBy { it.id })
 
+        /** Re-emits on every write, as Room does. */
+        private val table = MutableStateFlow(ratings.values.toList())
+
+        private fun changed() {
+            table.value = ratings.values.toList()
+        }
+
         override suspend fun movieRatings() = ratings.values.toList()
+
+        override fun observeMovieRatings(): Flow<List<MovieRating>> = table
 
         override suspend fun rateMovie(rating: MovieRating) {
             ratings[rating.id] = rating
+            changed()
         }
 
         override suspend fun setMovieRatingKeywords(
@@ -79,10 +89,12 @@ class MoviesViewModelTest {
             keywords: List<Keyword>,
         ) {
             ratings[id]?.let { ratings[id] = it.copy(keywords = keywords) }
+            changed()
         }
 
         override suspend fun forgetMovieRating(id: Int) {
             ratings.remove(id)
+            changed()
         }
 
         override suspend fun all() = shows
@@ -507,5 +519,45 @@ class MoviesViewModelTest {
                     .keywords
                     ?.map { it.id },
             )
+        }
+
+    @Test
+    fun `a rating forgotten elsewhere clears its mark here`() =
+        runTest(dispatcher) {
+            // The ViewModel outlives a trip to Settings. With a copy taken at load, the
+            // forgotten like still showed filled and re-liking took two taps.
+            keywords = mapOf(1 to listOf(100))
+            films = mapOf(100 to listOf(10))
+            val library = FakeLibrary(listOf(show(1)))
+
+            val model = viewModel(library)
+            model.load()
+            advanceUntilIdle()
+            val film =
+                model.state.value.data.items
+                    .single()
+                    .movie
+            model.like(film)
+            advanceUntilIdle()
+            assertEquals(true, model.state.value.ratings[10])
+
+            library.forgetMovieRating(10) // what Settings does
+            advanceUntilIdle()
+            assertNull(model.state.value.ratings[10])
+
+            model.like(film) // one tap likes it again
+            advanceUntilIdle()
+            assertEquals(true, model.state.value.ratings[10])
+            assertTrue(library.ratings.getValue(10).liked)
+        }
+
+    @Test
+    fun `stored ratings show before the first load finishes`() =
+        runTest(dispatcher) {
+            val liked = MovieRating(77, "Interstellar", liked = true, keywords = emptyList())
+            val model = viewModel(FakeLibrary(emptyList(), initialRatings = listOf(liked)))
+            advanceUntilIdle()
+
+            assertEquals(mapOf(77 to true), model.state.value.ratings)
         }
 }

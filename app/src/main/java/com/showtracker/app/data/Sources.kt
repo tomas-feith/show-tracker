@@ -51,6 +51,9 @@ interface MovieLibrary {
     /** Every thumb, newest first. */
     suspend fun movieRatings(): List<MovieRating>
 
+    /** As [movieRatings], re-emitted on every change, wherever it was made. */
+    fun observeMovieRatings(): Flow<List<MovieRating>>
+
     /** Replaces any earlier rating of the same film. */
     suspend fun rateMovie(rating: MovieRating)
 

@@ -44,7 +44,7 @@ class MovieRepository(
         dao.clearDismissedMovies()
     }
 
-    fun observeMovieRatings(): Flow<List<MovieRating>> =
+    override fun observeMovieRatings(): Flow<List<MovieRating>> =
         dao.observeMovieRatings().map { rows -> rows.map { it.toDomain() } }
 
     override suspend fun movieRatings(): List<MovieRating> =

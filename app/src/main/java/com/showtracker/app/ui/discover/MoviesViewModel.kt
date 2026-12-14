@@ -43,7 +43,10 @@ data class MoviesUiState(
     val options: MovieOptions = MovieOptions(),
     /** Whether "show more" has a further page to show. */
     val moreSuggestions: Boolean = false,
-    /** Film id to the user's thumb: true for up, false for down. */
+    /**
+     * Film id to the user's thumb: true for up, false for down. Follows the ratings table,
+     * so a rating forgotten in Settings clears here too.
+     */
     val ratings: Map<Int, Boolean> = emptyMap(),
 )
 
@@ -106,6 +109,21 @@ class MoviesViewModel(
      * undo's delete could land before the like's insert and leave the like standing.
      */
     private val ratingWrites = Mutex()
+
+    // The thumbs on screen follow the table rather than a copy taken at load. This
+    // ViewModel outlives a trip to Settings, and a copy went stale there: a like forgotten
+    // in Settings still showed filled here, and the next tap on it only cleared the mark,
+    // so re-liking took two. Taps still update the map at once for feedback; the table's
+    // next emission confirms them.
+    init {
+        viewModelScope.launch {
+            library.observeMovieRatings().collect { rows ->
+                _state.update { state ->
+                    state.copy(ratings = rows.associate { it.id to it.liked })
+                }
+            }
+        }
+    }
 
     private var pool: List<MovieCandidate> = emptyList()
     private var page = 0
@@ -180,7 +198,6 @@ class MoviesViewModel(
                 .sortedByDescending { it.addedAt }
 
         val ratings = backfillRatingKeywords(key, library.movieRatings())
-        _state.update { state -> state.copy(ratings = ratings.associate { it.id to it.liked }) }
 
         val keywordFailures = fillKeywords(key, seeds.map { it.id })
         val tastes =
