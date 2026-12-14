@@ -307,11 +307,35 @@ private const val RECENCY_FLOOR = 0.3
 private const val DAYS_PER_YEAR = 365.25
 
 /**
+ * Each further keyword a film matches counts this much of the one before it.
+ *
+ * TMDB tags one theme with several keywords at once - "superhero", "super power", "marvel
+ * cinematic universe (mcu)" - so a straight sum counts a superhero film's one theme three
+ * times over and buries every film that shares a different theme with the library. Halving
+ * still rewards a second, genuinely different, match.
+ */
+private const val STACK_DECAY = 0.5
+
+/**
+ * What a keyword is worth to the next film, per film already placed above it on its
+ * strength.
+ *
+ * Without this, whichever theme dominates the library fills the whole first page: a
+ * library with five superhero shows got nineteen superhero films in a row. With it, the
+ * strongest theme still leads, but each film it places costs it half its pull, and the
+ * other themes get turns. Diminishing returns rather than a hard cap per keyword, because
+ * a cap would cut off a theme the library really is mostly about.
+ */
+private const val REPEAT_DECAY = 0.5
+
+/**
  * Fold every keyword's results into one ranked list.
  *
- * The base score is the summed weight of the profile keywords a film matched, so a film
- * that four of the user's shows lead to through two different keywords outranks one a
- * single show leads to - the same idea as agreement between seeds, applied to keywords.
+ * The base score is built from the weights of the profile keywords a film matched, so a
+ * film several of the user's shows lead to outranks one a single show leads to - the same
+ * idea as agreement between seeds, applied to keywords. Further keywords count less than
+ * the first ([STACK_DECAY]), and the list is picked greedily, each keyword losing pull
+ * every time it places a film ([REPEAT_DECAY]), so one theme cannot take the whole page.
  * Genre affinity, rating and (optionally) recency then scale it; see the constants above.
  *
  * [exclude] carries the dismissed ids. With [MovieOptions.genreId] set, anything outside
@@ -343,26 +367,72 @@ fun rankMovies(
         }
     }
 
-    return matched
-        .map { (id, keywordIds) ->
-            val movie = movies.getValue(id)
-            val entries = profile.keywords.filter { it.keyword.id in keywordIds }
-            val score =
-                entries.sumOf { it.weight }.toDouble() *
-                    (1 + GENRE_WEIGHT * genreAffinity(movie, profile)) *
-                    ratingFactor(movie, options) *
-                    recencyFactor(movie, options, today)
+    val pending =
+        matched
+            .map { (id, keywordIds) ->
+                val movie = movies.getValue(id)
+                Scored(
+                    movie = movie,
+                    entries = profile.keywords.filter { it.keyword.id in keywordIds },
+                    multiplier =
+                        (1 + GENRE_WEIGHT * genreAffinity(movie, profile)) *
+                            ratingFactor(movie, options) *
+                            recencyFactor(movie, options, today),
+                )
+            }.toMutableList()
+
+    return pickDiverse(pending, limit)
+}
+
+/** A film before placement: its matched keywords, and everything else as one factor. */
+private class Scored(
+    val movie: MovieResult,
+    /** In profile order, strongest first. */
+    val entries: List<ProfileKeyword>,
+    val multiplier: Double,
+) {
+    val rating: Double = weightedRating(movie.voteAverage, movie.voteCount)
+
+    /** The score given how many films each keyword has already placed. */
+    fun score(used: Map<Int, Int>): Double {
+        val pulls =
+            entries
+                .map { it.weight * REPEAT_DECAY.pow(used[it.keyword.id] ?: 0) }
+                .sortedDescending()
+        val keywordScore = pulls.withIndex().sumOf { (i, pull) -> pull * STACK_DECAY.pow(i) }
+        return keywordScore * multiplier
+    }
+}
+
+private val placementOrder =
+    compareBy<Pair<Scored, Double>> { it.second }
+        .thenBy { it.first.rating }
+        .thenByDescending { it.first.movie.id }
+
+/**
+ * Greedy placement: take the best film under the current decay, charge its keywords, and
+ * repeat. Quadratic, which at a few hundred candidates and a dozen keywords is nothing.
+ */
+private fun pickDiverse(
+    pending: MutableList<Scored>,
+    limit: Int,
+): List<MovieCandidate> {
+    val used = HashMap<Int, Int>()
+    val picked = ArrayList<MovieCandidate>()
+
+    while (pending.isNotEmpty() && picked.size < limit) {
+        val (best, score) = pending.map { it to it.score(used) }.maxWith(placementOrder)
+        pending.remove(best)
+        best.entries.forEach { used.merge(it.keyword.id, 1, Int::plus) }
+        picked +=
             MovieCandidate(
-                movie = movie,
-                keywords = entries.map { it.keyword.name },
-                becauseOf = showsBehind(entries),
+                movie = best.movie,
+                keywords = best.entries.map { it.keyword.name },
+                becauseOf = showsBehind(best.entries),
                 score = score,
             )
-        }.sortedWith(
-            compareByDescending<MovieCandidate> { it.score }
-                .thenByDescending { weightedRating(it.movie.voteAverage, it.movie.voteCount) }
-                .thenBy { it.movie.id },
-        ).take(limit)
+    }
+    return picked
 }
 
 /**

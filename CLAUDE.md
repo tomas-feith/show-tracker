@@ -124,8 +124,12 @@ Built since, beyond the original phases:
   film: `/tv/{id}/keywords` per seed show, pooled into a profile weighted by how many shows
   carry each keyword (production keywords such as "based on novel or book" dropped), then
   one `/discover/movie?with_keywords=` request per top keyword, sorted by vote count.
-  Films are scored by summed keyword weight, scaled by genre affinity (TV genres mapped
-  onto film genres by name), rating and, optionally, recency. "Favour recent" adds a
+  Films are scored by keyword weight, scaled by genre affinity (TV genres mapped
+  onto film genres by name), rating and, optionally, recency. Two diminishing returns
+  keep one theme from taking the page (2026-12-14: a superhero-heavy library got
+  nineteen superhero films in a row): a film's further keywords count half the one
+  before, since TMDB tags one theme several ways, and the list is placed greedily, each
+  keyword's pull halving for every film it has already placed. "Favour recent" adds a
   second dated query per keyword, because a vote-count sort otherwise never fetches a
   recent film for the weighting to promote. Options are chips persisted in `Settings`; the
   genre is the only hard filter. Keywords are cached per show for the session and discover

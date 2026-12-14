@@ -94,6 +94,52 @@ class MovieRecommendTest {
     }
 
     @Test
+    fun `one dominant theme cannot fill the list`() {
+        // "time travel" is carried by two shows, "heist" by one. Straight ranking put every
+        // time-travel film above the heist film; with diminishing returns the heist film
+        // gets its turn once time travel has placed two films.
+        val ranked =
+            rankMovies(
+                profile,
+                listOf(
+                    KeywordHits(1, (10..14).map { movie(it) }),
+                    KeywordHits(3, listOf(movie(20))),
+                ),
+                MovieOptions(),
+                today,
+            )
+
+        assertEquals(listOf(10, 11, 20), ranked.take(3).map { it.movie.id })
+        assertEquals(6, ranked.size)
+    }
+
+    @Test
+    fun `several keywords for one theme do not stack up to beat a different theme`() {
+        // Three keywords for one theme, each carried by both shows. Summed, a film matching
+        // all three scored 6 - three times one match. Discounted it is 2 + 1 + 0.5.
+        val theme = listOf(Keyword(1, "superhero"), Keyword(2, "super power"), Keyword(3, "mcu"))
+        val stacked = buildTasteProfile(listOf(ShowTaste("A", theme), ShowTaste("B", theme)))
+        val ranked =
+            rankMovies(
+                stacked,
+                listOf(
+                    KeywordHits(1, listOf(movie(10))),
+                    KeywordHits(2, listOf(movie(10))),
+                    KeywordHits(3, listOf(movie(10))),
+                    KeywordHits(2, listOf(movie(11))),
+                ),
+                MovieOptions(),
+                today,
+            )
+
+        val superhero = ranked.first { it.movie.id == 10 }
+        assertEquals(3.5, superhero.score / ratingOf(superhero.movie), 1e-9)
+    }
+
+    private fun ratingOf(movie: MovieResult): Double =
+        weightedRating(movie.voteAverage, movie.voteCount) / 6.5
+
+    @Test
     fun `the same keyword's dated and undated batches count once`() {
         val ranked =
             rankMovies(
