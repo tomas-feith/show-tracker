@@ -118,7 +118,6 @@ Built since, beyond the original phases:
   in common wins every tie and five favourites change nothing. Each seeded tab
   keeps its own ranked pool and page; a dismissal sweeps both, since it is about
   the show and not the tab it was seen on.
-
 - **The "Movies" discovery tab** (`ui/discover/MoviesViewModel`, `domain/MovieRecommend.kt`)
   suggests films from the shows; nothing about films is tracked, only the hides. TMDB has
   no show-to-film endpoint, so the bridge is keywords, which share ids across TV and
