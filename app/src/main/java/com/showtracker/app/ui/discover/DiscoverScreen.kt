@@ -47,10 +47,7 @@ import com.showtracker.app.ui.theme.TextFaint
 import com.showtracker.app.ui.theme.TextMuted
 
 /**
- * Three ways in to a show the user does not already follow, and a fourth tab of films.
- *
- * "Movies" is drawn here but owned by [MoviesViewModel]: films matched to the library's
- * themes through TMDB keywords, never tracked - see `MovieRecommend.kt`.
+ * Three ways in to a show the user does not already follow.
  *
  * "For you" is built from the library, one TMDB recommendation list per followed show,
  * ranked by how many of them agree - see `rankRecommendations`. "Favourites" is the same
@@ -64,13 +61,10 @@ import com.showtracker.app.ui.theme.TextMuted
 @Composable
 fun DiscoverScreen(
     viewModel: DiscoverViewModel,
-    moviesViewModel: MoviesViewModel,
     libraryViewModel: LibraryViewModel,
     onBack: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val movies by moviesViewModel.state.collectAsStateWithLifecycle()
-    val onMovies = state.tab == DiscoverTab.MOVIES
     val preview by viewModel.preview.collectAsStateWithLifecycle()
 
     // Read from the library's own flow rather than tracked in the discover state. An add is
@@ -81,10 +75,6 @@ fun DiscoverScreen(
     val tracked = library.shows.map { it.id }.toSet()
 
     LaunchedEffect(Unit) { viewModel.load() }
-    LaunchedEffect(onMovies) { if (onMovies) moviesViewModel.load() }
-
-    // The movie tab has its own ViewModel; the two buttons follow whichever tab is shown.
-    val moreSuggestions = if (onMovies) movies.moreSuggestions else state.moreSuggestions
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -101,15 +91,27 @@ fun DiscoverScreen(
                     }
                 },
                 actions = {
-                    SuggestionActions(
-                        moreSuggestions = moreSuggestions,
-                        onShowMore = {
-                            if (onMovies) moviesViewModel.showMore() else viewModel.showMore()
-                        },
-                        onRefresh = {
-                            if (onMovies) moviesViewModel.refresh() else viewModel.refresh()
-                        },
-                    )
+                    // Two buttons, because they answer different questions and one button
+                    // doing both read as a list being re-rolled at random on every tap.
+                    // "Show more" walks the ranked pool and costs nothing; refresh re-asks
+                    // TMDB and starts again from the top.
+                    IconButton(
+                        onClick = { viewModel.showMore() },
+                        enabled = state.moreSuggestions,
+                    ) {
+                        Icon(
+                            Icons.Default.ExpandMore,
+                            contentDescription = "Show more suggestions",
+                            tint = if (state.moreSuggestions) TextMuted else TextFaint,
+                        )
+                    }
+                    IconButton(onClick = { viewModel.refresh() }) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Refresh suggestions",
+                            tint = TextMuted,
+                        )
+                    }
                 },
                 colors =
                     TopAppBarDefaults.topAppBarColors(
@@ -166,10 +168,6 @@ fun DiscoverScreen(
                         )
                     }
                 }
-
-                DiscoverTab.MOVIES -> {
-                    MoviesTab(moviesViewModel)
-                }
             }
         }
     }
@@ -187,33 +185,6 @@ fun DiscoverScreen(
             },
             onDismissShow = { viewModel.dismiss(showing.id) },
             onClose = viewModel::closePreview,
-        )
-    }
-}
-
-/**
- * Two buttons, because they answer different questions and one button doing both read as
- * a list being re-rolled at random on every tap. "Show more" walks the ranked pool and
- * costs nothing; refresh re-asks TMDB and starts again from the top.
- */
-@Composable
-private fun SuggestionActions(
-    moreSuggestions: Boolean,
-    onShowMore: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    IconButton(onClick = onShowMore, enabled = moreSuggestions) {
-        Icon(
-            Icons.Default.ExpandMore,
-            contentDescription = "Show more suggestions",
-            tint = if (moreSuggestions) TextMuted else TextFaint,
-        )
-    }
-    IconButton(onClick = onRefresh) {
-        Icon(
-            Icons.Default.Refresh,
-            contentDescription = "Refresh suggestions",
-            tint = TextMuted,
         )
     }
 }
@@ -246,13 +217,6 @@ private fun Tabs(
             selected = selected == DiscoverTab.TRENDING,
             onClick = { onSelect(DiscoverTab.TRENDING) },
             text = { Text("Trending") },
-            selectedContentColor = Accent,
-            unselectedContentColor = TextMuted,
-        )
-        Tab(
-            selected = selected == DiscoverTab.MOVIES,
-            onClick = { onSelect(DiscoverTab.MOVIES) },
-            text = { Text("Movies") },
             selectedContentColor = Accent,
             unselectedContentColor = TextMuted,
         )
@@ -300,7 +264,7 @@ private fun Suggestions(
  * worth writing once - only the row differs, which is what [row] is for.
  */
 @Composable
-internal fun <T> TabBody(
+private fun <T> TabBody(
     data: TabData<T>,
     onDismissError: () -> Unit,
     emptyTitle: String,

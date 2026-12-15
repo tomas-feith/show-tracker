@@ -8,7 +8,6 @@ import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.showtracker.app.data.BackupFolder
 import com.showtracker.app.data.LibraryRepository
-import com.showtracker.app.data.MovieRepository
 import com.showtracker.app.data.Settings
 import com.showtracker.app.data.ShowDatabase
 import com.showtracker.app.network.TmdbClient
@@ -45,10 +44,6 @@ class AppContainer(
 
     val library: LibraryRepository by lazy {
         LibraryRepository(ShowDatabase.get(appContext).showDao())
-    }
-
-    val movies: MovieRepository by lazy {
-        ShowDatabase.get(appContext).let { MovieRepository(it.showDao(), it.movieDao()) }
     }
 
     val backups: BackupFolder by lazy { BackupFolder(appContext) }

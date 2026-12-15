@@ -8,23 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [
-        ShowEntity::class,
-        SeasonEntity::class,
-        DismissedEntity::class,
-        DismissedMovieEntity::class,
-        MovieRatingEntity::class,
-    ],
+    entities = [ShowEntity::class, SeasonEntity::class, DismissedEntity::class],
     version = ShowDatabase.VERSION,
     exportSchema = true,
 )
 abstract class ShowDatabase : RoomDatabase() {
     abstract fun showDao(): ShowDao
 
-    abstract fun movieDao(): MovieDao
-
     companion object {
-        const val VERSION = 8
+        const val VERSION = 9
 
         const val NAME = "shows.db"
 
@@ -127,10 +119,10 @@ abstract class ShowDatabase : RoomDatabase() {
             }
 
         /**
-         * Adds `dismissed_movies`, the films hidden from the movie suggestions.
-         *
-         * A new table and nothing else, so no existing row is touched. Nothing TMDB owns
-         * was added either, so `BACKFILL_VERSION` stays put.
+         * Adds `dismissed_movies`, the films hidden from the Movies tab. The tab was removed
+         * on 2026-12-15 and 8 -> 9 drops this table again, but a phone that installed
+         * version 0.5 is on schema 8, so this step stays: a database still at 6 must walk
+         * the same path to 9 that every other one did.
          */
         private val MIGRATION_6_7 =
             object : Migration(6, 7) {
@@ -145,10 +137,7 @@ abstract class ShowDatabase : RoomDatabase() {
                 }
             }
 
-        /**
-         * Adds `movie_ratings`, the thumbs on suggested films. A new table only; nothing
-         * TMDB owns on `shows` changed, so `BACKFILL_VERSION` stays put.
-         */
+        /** Adds `movie_ratings`, the Movies tab's thumbs. Dropped again by 8 -> 9. */
         private val MIGRATION_7_8 =
             object : Migration(7, 8) {
                 override fun migrate(db: SupportSQLiteDatabase) {
@@ -162,6 +151,21 @@ abstract class ShowDatabase : RoomDatabase() {
                             "`ratedAt` TEXT NOT NULL, " +
                             "PRIMARY KEY(`id`))",
                     )
+                }
+            }
+
+        /**
+         * Drops the two movie tables. The Movies tab moved out to its own app
+         * (`movie_recommender`), so nothing reads them. Only those tables go: shows,
+         * seasons and show dismissals are untouched. Removing the feature had to be a
+         * forward migration rather than a revert to schema 6, because Room refuses to
+         * open a database newer than the code and destructive fallback is never on.
+         */
+        private val MIGRATION_8_9 =
+            object : Migration(8, 9) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("DROP TABLE IF EXISTS `dismissed_movies`")
+                    db.execSQL("DROP TABLE IF EXISTS `movie_ratings`")
                 }
             }
 
@@ -191,6 +195,7 @@ abstract class ShowDatabase : RoomDatabase() {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
+                MIGRATION_8_9,
             )
 
         @Volatile

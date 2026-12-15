@@ -6,6 +6,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -307,9 +308,64 @@ class MigrationTest {
             assertTrue("shows table missing", db.hasTable("shows"))
             assertTrue("seasons table missing", db.hasTable("seasons"))
             assertTrue("dismissed table missing", db.hasTable("dismissed"))
-            assertTrue("dismissed_movies table missing", db.hasTable("dismissed_movies"))
-            assertTrue("movie_ratings table missing", db.hasTable("movie_ratings"))
+            assertFalse("dismissed_movies should be gone", db.hasTable("dismissed_movies"))
+            assertFalse("movie_ratings should be gone", db.hasTable("movie_ratings"))
         }
+    }
+
+    /**
+     * Removing the Movies tab drops its two tables and nothing else. This is the upgrade
+     * the phone takes: it was on schema 8 when the tab went.
+     */
+    @Test
+    @Throws(IOException::class)
+    fun droppingMovieTablesKeepsShows() {
+        helper.createDatabase(TEST_DB, 8).use { db ->
+            db.execSQL(
+                """
+                INSERT INTO shows
+                    (id, name, overview, posterPath, firstAirDate, status,
+                     watchedThroughSeason, inProgressSeason, knownAiredSeason,
+                     addedAt, lastCheckedAt, voteAverage, voteCount, genres,
+                     episodeRunTime, type, numberOfEpisodes, favourite)
+                VALUES (1, 'Shōgun', 'An overview.', NULL, '2024-02-27', 'Returning Series',
+                        3, 4, 4, '2026-01-05T10:00:00.000Z', NULL, 8.4, 4321, 'Drama',
+                        55, 'Miniseries', 10, 1)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "INSERT INTO seasons (showId, seasonNumber, name, airDate, episodeCount) " +
+                    "VALUES (1, 1, 'Season 1', '2024-02-27', 10)",
+            )
+            db.execSQL(
+                "INSERT INTO dismissed (id, name, dismissedAt) " +
+                    "VALUES (9, 'Hidden show', '2026-02-01T00:00:00Z')",
+            )
+            db.execSQL(
+                "INSERT INTO movie_ratings (id, title, liked, genreIds, keywords, ratedAt) " +
+                    "VALUES (27205, 'Inception', 1, '878', NULL, '2026-12-14T00:00:00Z')",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 9, true, *MIGRATIONS)
+
+        val showQuery = "SELECT name, watchedThroughSeason, favourite FROM shows WHERE id = 1"
+        db.query(showQuery).use { cursor ->
+            assertTrue("the show did not survive the migration", cursor.moveToFirst())
+            assertEquals("Shōgun", cursor.getString(0))
+            assertEquals("watch progress was disturbed", 3, cursor.getInt(1))
+            assertEquals("the star was disturbed", 1, cursor.getInt(2))
+        }
+        db.query("SELECT COUNT(*) FROM seasons WHERE showId = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("a season was lost", 1, cursor.getInt(0))
+        }
+        db.query("SELECT name FROM dismissed WHERE id = 9").use { cursor ->
+            assertTrue("a show dismissal was lost", cursor.moveToFirst())
+            assertEquals("Hidden show", cursor.getString(0))
+        }
+        assertFalse(db.hasTable("dismissed_movies"))
+        assertFalse(db.hasTable("movie_ratings"))
     }
 
     /**

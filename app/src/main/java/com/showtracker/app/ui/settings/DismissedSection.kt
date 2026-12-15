@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.showtracker.app.domain.DismissedShow
 import com.showtracker.app.ui.LibraryViewModel
 import com.showtracker.app.ui.theme.Accent
 import com.showtracker.app.ui.theme.TextFaint
@@ -37,115 +38,48 @@ private const val COLLAPSED = 5
  */
 @Composable
 fun DismissedSection(viewModel: LibraryViewModel) {
-    val shows by viewModel.dismissedShows.collectAsState(initial = emptyList())
-    val movies by viewModel.dismissedMovies.collectAsState(initial = emptyList())
-    val ratings by viewModel.movieRatings.collectAsState(initial = emptyList())
-
-    HiddenList(
-        title = "Hidden from suggestions",
-        caption = "These never appear in \"For you\". They are still findable through search.",
-        // A dismissal made before names were stored has none; the id is at least something
-        // to identify the row by, rather than a blank line with a button.
-        entries =
-            shows.map {
-                HiddenEntry(
-                    it.id,
-                    it.name.ifBlank { "Show #${it.id}" },
-                    it.name.isBlank(),
-                )
-            },
-        onRestore = viewModel::restoreDismissed,
-        onRestoreAll = viewModel::restoreAllDismissed,
-    )
-
-    HiddenList(
-        title = "Movies hidden from suggestions",
-        caption = "Films marked \"Not interested / seen it\" on the Movies tab.",
-        entries =
-            movies.map {
-                HiddenEntry(it.id, it.title.ifBlank { "Movie #${it.id}" }, it.title.isBlank())
-            },
-        onRestore = viewModel::restoreDismissedMovie,
-        onRestoreAll = viewModel::restoreAllDismissedMovies,
-    )
-
-    HiddenList(
-        title = "Your film ratings",
-        caption =
-            "Thumbs from the Movies tab, which shape its suggestions. Forgetting a dislike " +
-                "also lets the film be suggested again.",
-        entries =
-            ratings.map { rating ->
-                val verdict = if (rating.liked) "Liked" else "Disliked"
-                HiddenEntry(rating.id, "$verdict: ${rating.title}", unnamed = false)
-            },
-        onRestore = viewModel::forgetMovieRating,
-        onRestoreAll = viewModel::forgetAllMovieRatings,
-        actionLabel = "Forget",
-        allLabel = "Forget all ratings",
-    )
-}
-
-/** One row of a hidden list. [unnamed] rows are drawn faint: the label is only an id. */
-private data class HiddenEntry(
-    val id: Int,
-    val label: String,
-    val unnamed: Boolean,
-)
-
-/** Shows and films are hidden separately - their TMDB ids overlap - but listed alike. */
-@Composable
-private fun HiddenList(
-    title: String,
-    caption: String,
-    entries: List<HiddenEntry>,
-    onRestore: (Int) -> Unit,
-    onRestoreAll: () -> Unit,
-    actionLabel: String = "Un-hide",
-    allLabel: String = "Un-hide all",
-) {
+    val hidden by viewModel.dismissedShows.collectAsState(initial = emptyList())
     var expanded by remember { mutableStateOf(false) }
 
-    if (entries.isEmpty()) return
+    if (hidden.isEmpty()) return
 
     Text(
-        title,
+        "Hidden from suggestions",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onBackground,
     )
     Text(
-        caption,
+        "These never appear in \"For you\". They are still findable through search.",
         style = MaterialTheme.typography.bodySmall,
         color = TextMuted,
     )
 
-    val shown = if (expanded) entries else entries.take(COLLAPSED)
-    shown.forEach { entry ->
-        HiddenRow(entry, actionLabel) { onRestore(entry.id) }
+    val shown = if (expanded) hidden else hidden.take(COLLAPSED)
+    shown.forEach { show ->
+        HiddenRow(show) { viewModel.restoreDismissed(show.id) }
     }
 
-    if (entries.size > COLLAPSED) {
+    if (hidden.size > COLLAPSED) {
         TextButton(onClick = { expanded = !expanded }) {
             Text(
-                if (expanded) "Show fewer" else "Show all ${entries.size}",
+                if (expanded) "Show fewer" else "Show all ${hidden.size}",
                 color = Accent,
             )
         }
     }
 
     OutlinedButton(
-        onClick = onRestoreAll,
+        onClick = { viewModel.restoreAllDismissed() },
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(allLabel, color = TextMuted)
+        Text("Un-hide all", color = TextMuted)
     }
 }
 
 @Composable
 private fun HiddenRow(
-    entry: HiddenEntry,
-    actionLabel: String,
+    show: DismissedShow,
     onRestore: () -> Unit,
 ) {
     Row(
@@ -154,15 +88,17 @@ private fun HiddenRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            entry.label,
+            // A dismissal made before names were stored has none; the id is at least
+            // something to identify the row by, rather than a blank line with a button.
+            show.name.ifBlank { "Show #${show.id}" },
             style = MaterialTheme.typography.bodyMedium,
-            color = if (entry.unnamed) TextFaint else MaterialTheme.colorScheme.onBackground,
+            color = if (show.name.isBlank()) TextFaint else MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onRestore) {
-            Text(actionLabel, color = Accent)
+            Text("Un-hide", color = Accent)
         }
     }
 }

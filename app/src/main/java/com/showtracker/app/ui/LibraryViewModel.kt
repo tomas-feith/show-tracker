@@ -8,7 +8,6 @@ import com.showtracker.app.AppContainer
 import com.showtracker.app.data.BackupFolder
 import com.showtracker.app.data.ImportResult
 import com.showtracker.app.data.LibraryRepository
-import com.showtracker.app.data.MovieRepository
 import com.showtracker.app.data.Settings
 import com.showtracker.app.data.backupFileName
 import com.showtracker.app.data.buildExport
@@ -59,7 +58,6 @@ class LibraryViewModel(
     private val tmdb: TmdbClient,
     private val backups: BackupFolder,
     private val backupSchedule: BackupSchedule,
-    private val movies: MovieRepository,
 ) : ViewModel() {
     private val fetcher = ShowFetcher { ids -> tmdb.fetchShows(requireKey(), ids) }
 
@@ -351,28 +349,6 @@ class LibraryViewModel(
         viewModelScope.launch { library.clearDismissed() }
     }
 
-    val dismissedMovies = movies.observeDismissedMovies()
-
-    /** As [restoreDismissed]; the movie tab picks it up on its next refresh. */
-    fun restoreDismissedMovie(id: Int) {
-        viewModelScope.launch { movies.undismissMovie(id) }
-    }
-
-    fun restoreAllDismissedMovies() {
-        viewModelScope.launch { movies.clearDismissedMovies() }
-    }
-
-    val movieRatings = movies.observeMovieRatings()
-
-    /** Forget one thumb: the film stops teaching the ranking and, if disliked, un-hides. */
-    fun forgetMovieRating(id: Int) {
-        viewModelScope.launch { movies.forgetMovieRating(id) }
-    }
-
-    fun forgetAllMovieRatings() {
-        viewModelScope.launch { movies.clearMovieRatings() }
-    }
-
     // --- scheduled backups ---
 
     val backupFolder = settings.backupFolder
@@ -457,7 +433,6 @@ class LibraryViewModel(
                         container.tmdb,
                         container.backups,
                         container.backupSchedule,
-                        container.movies,
                     ) as T
             }
     }

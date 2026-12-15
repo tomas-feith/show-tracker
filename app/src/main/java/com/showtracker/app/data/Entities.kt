@@ -8,8 +8,6 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 import com.showtracker.app.domain.EpisodeRef
-import com.showtracker.app.domain.Keyword
-import com.showtracker.app.domain.MovieRating
 import com.showtracker.app.domain.Season
 import com.showtracker.app.domain.TrackedShow
 
@@ -313,87 +311,6 @@ data class DismissedEntity(
     val name: String,
     val dismissedAt: String,
 )
-
-/**
- * A suggested movie the user said no to - or has already seen, which from the tab's point
- * of view is the same answer.
- *
- * Not a column on `dismissed`: show and movie ids are separate TMDB sequences that overlap,
- * so a shared table keyed by id would let hiding a film silently hide an unrelated show.
- * Added at schema version 7. Movies are never tracked, so this is the only movie data the
- * app keeps.
- */
-@Entity(tableName = "dismissed_movies")
-data class DismissedMovieEntity(
-    @PrimaryKey val id: Int,
-    /** Stored for the same reason as [DismissedEntity.name]: an un-hide list needs names. */
-    val title: String,
-    val dismissedAt: String,
-)
-
-/**
- * A thumb on a suggested film. See `domain/MovieFeedback.kt` for what the ranking does
- * with it.
- *
- * The film's genres and keywords are stored with the rating rather than looked up at
- * ranking time: learning from twenty ratings should not cost twenty requests on every
- * load. Both are joined with control characters, as `shows.genres` is, since nothing
- * queries by them. Added at schema version 8.
- */
-@Entity(tableName = "movie_ratings")
-data class MovieRatingEntity(
-    @PrimaryKey val id: Int,
-    val title: String,
-    val liked: Boolean,
-    /** Movie genre ids joined by [GENRE_SEPARATOR]. */
-    val genreIds: String,
-    /**
-     * Keywords as `id` U+001E `name`, joined by [GENRE_SEPARATOR]; null until fetched,
-     * which is distinct from "" - fetched, and TMDB has none.
-     */
-    val keywords: String?,
-    val ratedAt: String,
-)
-
-private const val KEYWORD_ID_SEPARATOR = "\u001E"
-
-internal fun encodeKeywords(keywords: List<Keyword>?): String? =
-    keywords?.joinToString(GENRE_SEPARATOR) { keyword ->
-        val name = keyword.name.replace(GENRE_SEPARATOR, "").replace(KEYWORD_ID_SEPARATOR, "")
-        "${keyword.id}$KEYWORD_ID_SEPARATOR$name"
-    }
-
-internal fun decodeKeywords(stored: String?): List<Keyword>? =
-    stored?.let { text ->
-        if (text.isEmpty()) {
-            emptyList()
-        } else {
-            text.split(GENRE_SEPARATOR).mapNotNull { entry ->
-                val id = entry.substringBefore(KEYWORD_ID_SEPARATOR).toIntOrNull()
-                id?.let { Keyword(it, entry.substringAfter(KEYWORD_ID_SEPARATOR)) }
-            }
-        }
-    }
-
-fun MovieRatingEntity.toDomain(): MovieRating =
-    MovieRating(
-        id = id,
-        title = title,
-        liked = liked,
-        genreIds = decodeGenres(genreIds).mapNotNull { it.toIntOrNull() },
-        keywords = decodeKeywords(keywords),
-        ratedAt = ratedAt,
-    )
-
-fun MovieRating.toEntity(): MovieRatingEntity =
-    MovieRatingEntity(
-        id = id,
-        title = title,
-        liked = liked,
-        genreIds = encodeGenres(genreIds.map { it.toString() }),
-        keywords = encodeKeywords(keywords),
-        ratedAt = ratedAt,
-    )
 
 fun TrackedShow.toSeasonEntities(): List<SeasonEntity> =
     seasons.map { SeasonEntity(id, it.seasonNumber, it.name, it.airDate, it.episodeCount) }

@@ -71,7 +71,7 @@ Built since, beyond the original phases:
   (`notify/BackupWorker`) covers going back to how the library looked before a
   mistake: a dated JSON written daily into a folder the user picks through SAF,
   keeping the last 14.
-- **Schema is at version 8.** 2 added `inProgressSeason`, 3 added
+- **Schema is at version 9.** 2 added `inProgressSeason`, 3 added
   `shows.overview` and the `dismissed` table, 4 added `dismissed.name`, 5 added
   the show metadata TMDB already sends on `/tv/{id}` and the client used to
   discard: `voteAverage`/`voteCount`, `genres`, `episodeRunTime`, `type` and
@@ -87,13 +87,13 @@ Built since, beyond the original phases:
   6 added `shows.favourite`, the user's star. It is the third column TMDB is not
   the source of - with `watchedThroughSeason` and `inProgressSeason` - so the
   export carries it (nothing could refetch it), and `BACKFILL_VERSION` was
-  deliberately *not* bumped for it. 7 added `dismissed_movies`, the films hidden
-  from the Movies tab - its own table because TMDB's show and movie ids are separate,
-  overlapping sequences, so sharing `dismissed` would let hiding a film hide a show.
-  8 added `movie_ratings`, the thumbs on suggested films, each stored with the film's
-  genre ids and keywords so learning costs no requests (keywords null = not fetched yet,
-  backfilled on the next load; "" = TMDB has none). Neither movie table is in the JSON
-  export, like `dismissed`; Auto Backup covers them.
+  deliberately *not* bumped for it.
+  7 and 8 added `dismissed_movies` and `movie_ratings` for a Movies tab, and 9
+  dropped them again when that tab was removed on 2026-12-15 (film
+  recommendations moved to the separate `movie_recommender` app). The phone had
+  installed 0.5, on schema 8, so the removal is a forward migration rather than
+  a revert: never lower `VERSION`, and keep 6->7 and 7->8 so every database
+  walks the same path.
 - **A refresh writes only the columns TMDB owns** (`RefreshedShow`, a Room
   partial update). It reads the library, spends seconds in TMDB, then writes
   back - so a whole-row upsert silently reverted anything the user did in
@@ -122,29 +122,6 @@ Built since, beyond the original phases:
   in common wins every tie and five favourites change nothing. Each seeded tab
   keeps its own ranked pool and page; a dismissal sweeps both, since it is about
   the show and not the tab it was seen on.
-- **The "Movies" discovery tab** (`ui/discover/MoviesViewModel`, `domain/MovieRecommend.kt`)
-  suggests films from the shows; nothing about films is tracked, only the hides. TMDB has
-  no show-to-film endpoint, so the bridge is keywords, which share ids across TV and
-  film: `/tv/{id}/keywords` per seed show, pooled into a profile weighted by how many shows
-  carry each keyword (production keywords such as "based on novel or book" dropped), then
-  one `/discover/movie?with_keywords=` request per top keyword, sorted by vote count.
-  Films are scored by keyword weight, scaled by genre affinity (TV genres mapped
-  onto film genres by name), rating and, optionally, recency. Two diminishing returns
-  keep one theme from taking the page (2026-12-14: a superhero-heavy library got
-  nineteen superhero films in a row): a film's further keywords count half the one
-  before, since TMDB tags one theme several ways, and the list is placed greedily, each
-  keyword's pull halving for every film it has already placed. "Favour recent" adds a
-  second dated query per keyword, because a vote-count sort otherwise never fetches a
-  recent film for the weighting to promote. Options are chips persisted in `Settings`; the
-  genre is the only hard filter. Keywords are cached per show for the session and discover
-  results per `MovieQuery`, so a chip change re-asks only what it changed. It is its own
-  ViewModel - `DiscoverViewModel` only records that the tab is selected - and its own
-  repository and DAO (`MovieRepository`, `MovieDao`), since none of this is library data.
-  Thumbs (`domain/MovieFeedback.kt`) feed back three ways: a liked film's keywords count
-  as one more show carrying them, with their own quota of profile slots so a like can
-  widen the list; the ten most recent likes seed `/movie/{id}/recommendations`; and
-  ratings lean the genre factor. A dislike hides the film and halves its keywords' pull.
-  A like leaves the film in the list - a like on an unseen film means "I want this".
 
 Five things that are not obvious from the code:
 
