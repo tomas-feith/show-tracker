@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +58,7 @@ import com.showtracker.app.ui.components.PreviewSheet
 import com.showtracker.app.ui.components.ResultRow
 import com.showtracker.app.ui.components.ShowMeta
 import com.showtracker.app.ui.components.describeKind
+import com.showtracker.app.ui.icons.StarBorder
 import com.showtracker.app.ui.theme.Accent
 import com.showtracker.app.ui.theme.Bg
 import com.showtracker.app.ui.theme.Border

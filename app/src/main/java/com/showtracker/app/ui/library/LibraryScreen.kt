@@ -12,11 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +53,9 @@ import com.showtracker.app.ui.LibraryViewModel
 import com.showtracker.app.ui.components.Divider
 import com.showtracker.app.ui.components.RowSemantics
 import com.showtracker.app.ui.components.ShowRow
+import com.showtracker.app.ui.icons.AutoAwesome
+import com.showtracker.app.ui.icons.FilterList
+import com.showtracker.app.ui.icons.Sort
 import com.showtracker.app.ui.theme.Accent
 import com.showtracker.app.ui.theme.Danger
 import com.showtracker.app.ui.theme.Surface

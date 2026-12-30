@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +38,7 @@ import com.showtracker.app.ui.LibraryViewModel
 import com.showtracker.app.ui.components.Divider
 import com.showtracker.app.ui.components.PreviewSheet
 import com.showtracker.app.ui.components.ResultRow
+import com.showtracker.app.ui.icons.ExpandMore
 import com.showtracker.app.ui.theme.Accent
 import com.showtracker.app.ui.theme.Danger
 import com.showtracker.app.ui.theme.StateNew
