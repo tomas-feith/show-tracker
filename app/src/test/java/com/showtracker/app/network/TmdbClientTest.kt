@@ -336,6 +336,13 @@ class TmdbClientTest {
         }
 
     @Test
+    fun `lists a show once however often TMDB sends it`() =
+        runTest {
+            enqueue("""{"results":[{"id":1,"name":"A"},{"id":2,"name":"B"},{"id":1,"name":"A"}]}""")
+            assertEquals(listOf(1, 2), client.recommendationsFor(v3Key, 9).map { it.id })
+        }
+
+    @Test
     fun `asks for the weekly trending window by default`() =
         runTest {
             enqueue("""{"results":[{"id":7,"name":"Dark"}]}""")

@@ -171,7 +171,7 @@ class TmdbClient(
                 mapOf("query" to trimmed, "include_adult" to "false"),
             )
 
-        return data.results.dropAdult()
+        return data.results.toResults()
     }
 
     /**
@@ -185,7 +185,7 @@ class TmdbClient(
         key: String,
         id: Int,
     ): List<SearchResult> =
-        request<SearchResponse>(key, "/tv/$id/recommendations").results.dropAdult()
+        request<SearchResponse>(key, "/tv/$id/recommendations").results.toResults()
 
     /**
      * What is trending on TMDB right now, across everyone - no library involved.
@@ -196,7 +196,7 @@ class TmdbClient(
     suspend fun trendingShows(
         key: String,
         window: String = TRENDING_WEEK,
-    ): List<SearchResult> = request<SearchResponse>(key, "/trending/tv/$window").results.dropAdult()
+    ): List<SearchResult> = request<SearchResponse>(key, "/trending/tv/$window").results.toResults()
 
     /** Fetch full detail for one show, including its season list. */
     suspend fun fetchShow(
@@ -262,14 +262,17 @@ private data class SearchResponse(
 )
 
 /**
- * Drop adult titles, then map to the domain.
+ * Drop adult titles and repeats, then map to the domain.
  *
  * `/search/tv` is told `include_adult=false` in the request, but `/trending` and
  * `/tv/{id}/recommendations` accept no such parameter, so for those the same policy can
  * only be applied to the response. Doing it for all three keeps one rule rather than two.
+ *
+ * A repeated show is dropped too: these lists are drawn keyed by id, and Compose crashes on
+ * a key it has already seen.
  */
-private fun List<SearchItem>.dropAdult(): List<SearchResult> =
-    filterNot { it.adult }.map { it.toDomain() }
+private fun List<SearchItem>.toResults(): List<SearchResult> =
+    filterNot { it.adult }.distinctBy { it.id }.map { it.toDomain() }
 
 @Serializable
 private data class SearchItem(

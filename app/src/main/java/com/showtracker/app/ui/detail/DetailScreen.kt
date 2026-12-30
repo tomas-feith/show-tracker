@@ -114,6 +114,13 @@ fun DetailScreen(
         }
     }
 
+    // Closes the undo first: it restores this marker too, so left open it would put the old
+    // one back over the choice being made here.
+    fun markInProgress(season: Int?) {
+        snackbar.currentSnackbarData?.dismiss()
+        viewModel.setInProgress(showId, season)
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -145,7 +152,7 @@ fun DetailScreen(
                 NextStep(
                     show = show,
                     today = today,
-                    onStart = { viewModel.setInProgress(showId, it) },
+                    onStart = { markInProgress(it) },
                     onFinish = { moveMark(show, it) },
                 )
                 Overview(show.overview)
@@ -154,7 +161,7 @@ fun DetailScreen(
                     show = show,
                     today = today,
                     onTick = { moveMark(show, watchedAfterTap(show.watchedThroughSeason, it)) },
-                    onInProgress = { viewModel.setInProgress(showId, it) },
+                    onInProgress = { markInProgress(it) },
                 )
             }
             SimilarSection(
