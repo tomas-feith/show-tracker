@@ -60,6 +60,7 @@ import com.showtracker.app.ui.components.ResultRow
 import com.showtracker.app.ui.components.ShowMeta
 import com.showtracker.app.ui.components.describeKind
 import com.showtracker.app.ui.theme.Accent
+import com.showtracker.app.ui.theme.Bg
 import com.showtracker.app.ui.theme.Border
 import com.showtracker.app.ui.theme.Danger
 import com.showtracker.app.ui.theme.StateAiring
@@ -510,7 +511,8 @@ private fun SeasonRow(
                 "S${season.seasonNumber}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (aired) MaterialTheme.colorScheme.onBackground else TextFaint,
+                // Dark on the state colours, which are all too bright for light text.
+                color = if (aired) Bg else TextMuted,
             )
         }
 
