@@ -19,7 +19,7 @@ enum class StateGroup(
     val label: String,
 ) {
     WATCHING("Watching"),
-    BEHIND("Behind"),
+    BEHIND("Ready to watch"),
     AIRING("Airing"),
     UPCOMING("Upcoming"),
     WAITING("No date yet"),

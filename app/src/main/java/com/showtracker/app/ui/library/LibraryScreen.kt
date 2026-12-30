@@ -9,16 +9,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,26 +38,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.showtracker.app.domain.LibraryFilters
-import com.showtracker.app.domain.LibrarySort
-import com.showtracker.app.domain.TrackedShow
 import com.showtracker.app.domain.applyFilters
 import com.showtracker.app.domain.filterLibrary
 import com.showtracker.app.domain.libraryGenres
+import com.showtracker.app.domain.sectionLibrary
 import com.showtracker.app.domain.sortLibrary
 import com.showtracker.app.ui.LibraryViewModel
-import com.showtracker.app.ui.components.Divider
-import com.showtracker.app.ui.components.RowSemantics
-import com.showtracker.app.ui.components.ShowRow
-import com.showtracker.app.ui.icons.AutoAwesome
-import com.showtracker.app.ui.icons.FilterList
-import com.showtracker.app.ui.icons.Sort
+import com.showtracker.app.ui.icons.Tune
 import com.showtracker.app.ui.theme.Accent
+import com.showtracker.app.ui.theme.Bg
 import com.showtracker.app.ui.theme.Danger
-import com.showtracker.app.ui.theme.Surface
 import com.showtracker.app.ui.theme.TextFaint
 import com.showtracker.app.ui.theme.TextMuted
 import java.time.LocalDate
@@ -69,83 +63,59 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenShow: (Int) -> Unit,
     onAddShow: () -> Unit,
-    onDiscover: () -> Unit,
     onOpenSettings: () -> Unit,
     today: LocalDate = LocalDate.now(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
 
     // Kept in the screen rather than the view model: it is a way of looking at the library,
     // not part of it, and it should not survive being navigated away from and back to.
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-
-    // Which control is open. Both belong to the screen: a menu left open across a trip to a
-    // show and back would reopen over a list the user has stopped thinking about.
-    var sorting by rememberSaveable { mutableStateOf(false) }
-    var filtering by rememberSaveable { mutableStateOf(false) }
-
-    val filters by viewModel.filters.collectAsStateWithLifecycle()
+    var choosingView by rememberSaveable { mutableStateOf(false) }
 
     // Narrowed before sorting, so the order of what survives is the order it would have had
-    // in the full library - a result that reshuffled itself would be harder to read, not
-    // easier. The search box runs inside the filters rather than beside them: it answers
-    // "where is this show", which is a question about what is on screen now.
-    // Remembered rather than recomputed on every recomposition: typing in the search box
-    // recomposes on each keystroke, and all three passes walk every season list.
+    // in the full library. The search box runs inside the filters rather than beside them:
+    // it answers "where is this show", which is a question about what is on screen now.
+    // Remembered, because typing recomposes on each keystroke and every pass here walks
+    // every season list.
     val filtered =
         remember(state.shows, filters, today) { applyFilters(state.shows, filters, today) }
     val visible = remember(filtered, query) { filterLibrary(filtered, query) }
-    val ordered =
-        remember(visible, state.sort, today) { sortLibrary(visible, today, state.sort) }
+    val sections =
+        remember(visible, state.sort, today) {
+            sectionLibrary(sortLibrary(visible, today, state.sort), state.sort, today)
+        }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("My Shows") },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = Surface,
-                        titleContentColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                actions = {
-                    LibraryActions(
-                        bar =
-                            LibraryBar(
-                                refreshing = refreshing,
-                                hasShows = state.shows.isNotEmpty(),
-                                hasKey = state.apiKey != null,
-                                sort = state.sort,
-                                filtersActive = filters.active,
-                                sorting = sorting,
-                                searching = searching,
-                            ),
-                        onBar =
-                            LibraryBarActions(
-                                onSortingChange = { sorting = it },
-                                onPickSort = viewModel::setSort,
-                                onOpenFilters = { filtering = true },
-                                onSearchingChange = { open ->
-                                    searching = open
-                                    // Closing clears, so the library is never left
-                                    // silently filtered behind a hidden box.
-                                    if (!open) query = ""
-                                },
-                                onDiscover = onDiscover,
-                                onOpenSettings = onOpenSettings,
-                            ),
-                    )
+            LibraryTopBar(
+                hasShows = state.shows.isNotEmpty(),
+                searching = searching,
+                filtersActive = filters.active,
+                onSearchingChange = { open ->
+                    searching = open
+                    // Closing clears, so the library is never left silently filtered
+                    // behind a hidden box.
+                    if (!open) query = ""
                 },
+                onChooseView = { choosingView = true },
             )
         },
         floatingActionButton = {
             if (state.apiKey != null) {
-                FloatingActionButton(onClick = onAddShow, containerColor = Accent) {
-                    Icon(Icons.Default.Add, contentDescription = "Add a show")
-                }
+                ExtendedFloatingActionButton(
+                    onClick = onAddShow,
+                    containerColor = Accent,
+                    contentColor = Bg,
+                    // The button hides its own text from screen readers.
+                    icon = { Icon(Icons.Default.Add, contentDescription = "Add a show") },
+                    text = { Text("Add show") },
+                )
             }
         },
     ) { insets ->
@@ -172,130 +142,104 @@ fun LibraryScreen(
                 ErrorLine(message, onDismiss = viewModel::dismissError)
             }
 
-            if (ordered.isEmpty()) {
+            if (sections.isEmpty()) {
                 LibraryPlaceholder(
                     ready = state.ready,
                     hasKey = state.apiKey != null,
                     query = query,
                     filtersActive = filters.active,
+                    onOpenSettings = onOpenSettings,
                 )
             } else {
-                Library(ordered, today, onOpenShow)
+                Refreshable(
+                    enabled = state.apiKey != null,
+                    refreshing = refreshing,
+                    onRefresh = { viewModel.refresh() },
+                ) {
+                    LibraryContent(sections, state.layout, today, onOpenShow)
+                }
             }
         }
     }
 
-    if (filtering) {
-        FilterSheet(
-            filters = filters,
+    if (choosingView) {
+        ViewSheet(
+            view = ViewChoices(state.layout, state.sort, filters),
             // Union with what is already selected: unfollowing the last comedy show while
             // filtering by Comedy would otherwise remove the only control that could
-            // untoggle it, leaving an empty list and no way back but "Clear all".
+            // untoggle it, leaving an empty list and no way back but "Clear filters".
             genres = (libraryGenres(state.shows) + filters.genres).distinct().sorted(),
-            onChange = viewModel::setFilters,
-            onClear = {
-                viewModel.setFilters(LibraryFilters())
-                filtering = false
-            },
-            onClose = { filtering = false },
+            onLayout = viewModel::setLayout,
+            onSort = viewModel::setSort,
+            onFilters = viewModel::setFilters,
+            onClose = { choosingView = false },
         )
     }
 }
 
-/** What the top bar draws. */
-private data class LibraryBar(
-    val refreshing: Boolean,
-    val hasShows: Boolean,
-    val hasKey: Boolean,
-    val sort: LibrarySort,
-    val filtersActive: Boolean,
-    val sorting: Boolean,
-    val searching: Boolean,
-)
-
-/**
- * What its buttons do. Separate from [LibraryBar] so what is state and what is a callback
- * stays obvious at the call site.
- */
-private data class LibraryBarActions(
-    val onSortingChange: (Boolean) -> Unit,
-    val onPickSort: (LibrarySort) -> Unit,
-    val onOpenFilters: () -> Unit,
-    val onSearchingChange: (Boolean) -> Unit,
-    val onDiscover: () -> Unit,
-    val onOpenSettings: () -> Unit,
-)
-
-/**
- * The top bar's buttons.
- *
- * Pulled out of [LibraryScreen] because it had grown past what one function should hold,
- * not because it is reused. Every piece of state it needs is passed in, so the bar has no
- * opinion about where the library comes from.
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryActions(
-    bar: LibraryBar,
-    onBar: LibraryBarActions,
+private fun LibraryTopBar(
+    hasShows: Boolean,
+    searching: Boolean,
+    filtersActive: Boolean,
+    onSearchingChange: (Boolean) -> Unit,
+    onChooseView: () -> Unit,
 ) {
-    if (bar.refreshing) {
-        CircularProgressIndicator(
-            Modifier.padding(end = 16.dp).size(20.dp),
-            strokeWidth = 2.dp,
-            color = Accent,
-        )
-    }
-    if (bar.hasShows) {
-        Box {
-            IconButton(onClick = { onBar.onSortingChange(true) }) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Sort,
-                    contentDescription = "Sort your shows",
-                    tint = TextMuted,
-                )
+    TopAppBar(
+        title = {
+            Text(
+                "My Shows",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Bg,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+        actions = {
+            if (hasShows) {
+                IconButton(onClick = { onSearchingChange(!searching) }) {
+                    Icon(
+                        if (searching) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription =
+                            if (searching) "Close search" else "Search your shows",
+                        tint = TextMuted,
+                    )
+                }
+                IconButton(onClick = onChooseView) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = "Layout, sort and filter",
+                        // Lit while anything is hidden, so the one control that can empty
+                        // the screen says so from the bar itself.
+                        tint = if (filtersActive) Accent else TextMuted,
+                    )
+                }
             }
-            SortMenu(
-                expanded = bar.sorting,
-                current = bar.sort,
-                onPick = onBar.onPickSort,
-                onDismiss = { onBar.onSortingChange(false) },
-            )
-        }
-        IconButton(onClick = onBar.onOpenFilters) {
-            Icon(
-                Icons.Default.FilterList,
-                contentDescription = "Filter your shows",
-                // Lit while anything is hidden, so the one control that can
-                // empty the screen says so from the bar itself.
-                tint = if (bar.filtersActive) Accent else TextMuted,
-            )
-        }
-        IconButton(onClick = { onBar.onSearchingChange(!bar.searching) }) {
-            Icon(
-                if (bar.searching) Icons.Default.Close else Icons.Default.Search,
-                contentDescription =
-                    if (bar.searching) "Close search" else "Search your shows",
-                tint = TextMuted,
-            )
-        }
-    }
-    // Only with a key: every destination behind it is a TMDB call, and an
-    // empty screen saying so is worse than not offering the trip.
-    if (bar.hasKey) {
-        IconButton(onClick = onBar.onDiscover) {
-            Icon(
-                Icons.Default.AutoAwesome,
-                contentDescription = "Discover shows",
-                tint = TextMuted,
-            )
-        }
-    }
-    IconButton(onClick = onBar.onOpenSettings) {
-        Icon(
-            Icons.Default.Settings,
-            contentDescription = "Settings",
-            tint = TextMuted,
-        )
+        },
+    )
+}
+
+/** Pull to refresh, offered only with a key: without one there is nothing to ask TMDB. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Refreshable(
+    enabled: Boolean,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (enabled) {
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+        ) { content() }
+    } else {
+        content()
     }
 }
 
@@ -305,7 +249,7 @@ private fun LibraryActions(
  * Four different nothings, and telling them apart is the whole job: a library that has not
  * loaded, one with no key, one narrowed to nothing by a search or a filter, and one that is
  * genuinely empty. Before the filters existed the last case could be assumed, and a user
- * with thirty shows who picked "9.0+" was told to tap the plus button and go find a show.
+ * with thirty shows who picked "9.0+" was told to go and find a show.
  */
 @Composable
 private fun LibraryPlaceholder(
@@ -313,6 +257,7 @@ private fun LibraryPlaceholder(
     hasKey: Boolean,
     query: String,
     filtersActive: Boolean,
+    onOpenSettings: () -> Unit,
 ) {
     when {
         // Deliberately blank until the first database and settings emission arrives. A
@@ -324,7 +269,8 @@ private fun LibraryPlaceholder(
         !hasKey -> {
             Empty(
                 title = "No TMDB key yet",
-                body = "Open Settings and paste a TMDB key to start following shows.",
+                body = "Paste a TMDB key in Settings to start following shows.",
+                action = { Button(onClick = onOpenSettings) { Text("Open Settings") } },
             )
         }
 
@@ -352,7 +298,7 @@ private fun LibraryPlaceholder(
         else -> {
             Empty(
                 title = "Nothing followed yet",
-                body = "Tap the plus button to find a show.",
+                body = "Tap \"Add show\" to find one.",
             )
         }
     }
@@ -432,27 +378,10 @@ private fun SearchField(
 }
 
 @Composable
-private fun Library(
-    shows: List<TrackedShow>,
-    today: LocalDate,
-    onOpenShow: (Int) -> Unit,
-) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(shows, key = { it.id }) { show ->
-            RowSemantics(show, today) {
-                Row(Modifier.clickable { onOpenShow(show.id) }) {
-                    ShowRow(show, today)
-                }
-            }
-            Divider()
-        }
-    }
-}
-
-@Composable
 private fun Empty(
     title: String,
     body: String,
+    action: @Composable () -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
@@ -471,6 +400,7 @@ private fun Empty(
                 color = TextFaint,
                 textAlign = TextAlign.Center,
             )
+            action()
         }
     }
 }

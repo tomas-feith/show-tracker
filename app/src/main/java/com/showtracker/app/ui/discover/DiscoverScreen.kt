@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +61,6 @@ import com.showtracker.app.ui.theme.TextMuted
 fun DiscoverScreen(
     viewModel: DiscoverViewModel,
     libraryViewModel: LibraryViewModel,
-    onBack: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
@@ -81,15 +79,6 @@ fun DiscoverScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Discover") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextMuted,
-                        )
-                    }
-                },
                 actions = {
                     // Two buttons, because they answer different questions and one button
                     // doing both read as a list being re-rolled at random on every tap.

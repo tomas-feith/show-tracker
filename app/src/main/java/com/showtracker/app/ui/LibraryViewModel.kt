@@ -13,6 +13,7 @@ import com.showtracker.app.data.backupFileName
 import com.showtracker.app.data.buildExport
 import com.showtracker.app.data.parseExport
 import com.showtracker.app.domain.LibraryFilters
+import com.showtracker.app.domain.LibraryLayout
 import com.showtracker.app.domain.LibrarySort
 import com.showtracker.app.domain.ShowFetcher
 import com.showtracker.app.domain.TrackedShow
@@ -42,6 +43,7 @@ data class LibraryUiState(
     val shows: List<TrackedShow> = emptyList(),
     val lastCheckedAt: String? = null,
     val sort: LibrarySort = LibrarySort.ATTENTION,
+    val layout: LibraryLayout = LibraryLayout.LIST,
 )
 
 /**
@@ -69,7 +71,8 @@ class LibraryViewModel(
             settings.apiKey,
             settings.lastCheckedAt,
             settings.librarySort,
-        ) { shows, key, checked, sort ->
+            settings.libraryLayout,
+        ) { shows, key, checked, sort, layout ->
             cachedKey = key
             LibraryUiState(
                 ready = true,
@@ -77,6 +80,7 @@ class LibraryViewModel(
                 shows = shows,
                 lastCheckedAt = checked,
                 sort = sort,
+                layout = layout,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -98,6 +102,10 @@ class LibraryViewModel(
 
     fun setSort(sort: LibrarySort) {
         viewModelScope.launch { settings.setLibrarySort(sort) }
+    }
+
+    fun setLayout(layout: LibraryLayout) {
+        viewModelScope.launch { settings.setLibraryLayout(layout) }
     }
 
     /**
@@ -271,6 +279,23 @@ class LibraryViewModel(
         season: Int?,
     ) {
         viewModelScope.launch { library.setInProgress(id, season) }
+    }
+
+    /**
+     * Put a show's progress back, for the undo on the show screen.
+     *
+     * One coroutine for both writes, in this order: moving the watermark can clear the
+     * in-progress marker, so the marker has to be written second.
+     */
+    fun restoreProgress(
+        id: Int,
+        watchedThrough: Int,
+        inProgress: Int?,
+    ) {
+        viewModelScope.launch {
+            library.setWatchedThrough(id, watchedThrough)
+            library.setInProgress(id, inProgress)
+        }
     }
 
     /**

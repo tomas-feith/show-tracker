@@ -15,7 +15,10 @@ class MainActivity : ComponentActivity() {
         // follows the phone, which drew dark icons on a dark bar in light mode.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            // Auto, but always answering dark: only this style keeps the system's scrim
+            // behind the navigation buttons, which otherwise sit on top of the page's text.
+            navigationBarStyle =
+                SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true },
         )
         super.onCreate(savedInstanceState)
 

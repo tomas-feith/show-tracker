@@ -31,19 +31,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.showtracker.app.domain.Direction
-import com.showtracker.app.domain.ShowState
 import com.showtracker.app.domain.TrackedShow
-import com.showtracker.app.domain.describeDays
-import com.showtracker.app.domain.formatEpisode
 import com.showtracker.app.domain.showState
 import com.showtracker.app.network.posterUrl
 import com.showtracker.app.ui.theme.Accent
 import com.showtracker.app.ui.theme.Border
 import com.showtracker.app.ui.theme.StateAiring
-import com.showtracker.app.ui.theme.StateNew
+import com.showtracker.app.ui.theme.Surface
 import com.showtracker.app.ui.theme.SurfaceAlt
-import com.showtracker.app.ui.theme.TextFaint
 import com.showtracker.app.ui.theme.TextMuted
 import java.time.LocalDate
 
@@ -85,159 +80,75 @@ fun Poster(
     }
 }
 
-/** The colour and words for a show's current state. */
-private data class StateLabel(
-    val text: String,
-    val color: Color,
-)
-
-private fun label(
-    state: ShowState,
-    show: TrackedShow,
-): StateLabel =
-    when (state) {
-        is ShowState.Watching -> {
-            StateLabel(
-                text =
-                    if (state.seasonsWaiting == 0) {
-                        "Watching season ${state.season.seasonNumber}"
-                    } else {
-                        "Watching season ${state.season.seasonNumber} - " +
-                            "${state.seasonsWaiting} more waiting"
-                    },
-                color = StateAiring,
-            )
-        }
-
-        is ShowState.Behind -> {
-            StateLabel(
-                text =
-                    if (state.seasonsBehind == 1) {
-                        "Season ${state.latest.seasonNumber} out " +
-                            describeDays(state.daysAgo, Direction.AGO)
-                    } else {
-                        "${state.seasonsBehind} seasons behind"
-                    },
-                color = StateNew,
-            )
-        }
-
-        is ShowState.Airing -> {
-            StateLabel(
-                "${formatEpisode(state.next)} ${describeDays(state.daysUntil, Direction.UNTIL)}",
-                StateAiring,
-            )
-        }
-
-        is ShowState.Running -> {
-            StateLabel(
-                text =
-                    if (state.episodesAired in 1 until state.episodeCount) {
-                        "Season ${state.season.seasonNumber} airing - " +
-                            "${state.episodesAired} of ${state.episodeCount} out"
-                    } else {
-                        "Season ${state.season.seasonNumber} airing"
-                    },
-                color = StateAiring,
-            )
-        }
-
-        is ShowState.Upcoming -> {
-            StateLabel(
-                "Season ${state.season.seasonNumber} ${describeDays(
-                    state.daysUntil,
-                    Direction.UNTIL,
-                )}",
-                Accent,
-            )
-        }
-
-        ShowState.Waiting -> {
-            StateLabel("No date yet", TextFaint)
-        }
-
-        ShowState.Ended -> {
-            StateLabel(if (show.status == "Canceled") "Canceled" else "Ended", TextFaint)
-        }
-    }
-
+/** A followed show in the library's list layout. */
 @Composable
 fun ShowRow(
     show: TrackedShow,
     today: LocalDate,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state = showState(show, today)
-    val stateLabel = label(state, show)
-
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface)
+            .clickable(onClick = onClick),
     ) {
-        Poster(show.posterPath)
-
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = show.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // `fill = false` so the star sits against the name rather than being
-                    // pushed to the far side of the row by a short title.
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (show.favourite) {
-                    Icon(
-                        Icons.Default.Star,
-                        // Announced by [describeRow] instead; this row's semantics are
-                        // cleared and replaced wholesale.
-                        contentDescription = null,
-                        tint = Accent,
-                        modifier = Modifier.size(14.dp),
+        // Cleared on an inner node: clearing on the clickable one would take its click
+        // action away from TalkBack too.
+        Row(
+            Modifier
+                .clearAndSetSemantics { contentDescription = describeRow(show, today) }
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Poster(show.posterPath, width = 68.dp, height = 102.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                RowTitle(show)
+                StatePill(stateLabel(showState(show, today), show))
+                if (show.watchedThroughSeason > 0) {
+                    Text(
+                        text = "Watched through season ${show.watchedThroughSeason}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // Last, because the state answers "does this need my attention" and the
+                // score and length answer "do I want to put it on now". Draws nothing for a
+                // show TMDB has given neither for.
+                ShowMeta(show)
             }
-            Text(
-                text = stateLabel.text,
-                style = MaterialTheme.typography.bodySmall,
-                color = stateLabel.color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (show.watchedThroughSeason > 0) {
-                Text(
-                    text = "Watched through season ${show.watchedThroughSeason}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // Last, under the show's own state, because it is what the row is consulted for
-            // second: the state answers "does this need my attention", and the score and
-            // length answer "do I want to put it on now". It draws nothing at all for a
-            // show TMDB has given neither for, so rows do not gain a blank line each.
-            ShowMeta(show)
         }
+    }
+}
 
-        // A dot rather than a badge: it marks the rows worth looking at without competing
-        // with the title for attention.
-        if (state is ShowState.Behind) {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(StateNew)
-                    // Announced as part of the row's own description instead.
-                    .clearAndSetSemantics { },
+@Composable
+private fun RowTitle(show: TrackedShow) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = show.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // Without fill = false a short name would push the star to the far edge.
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (show.favourite) {
+            Icon(
+                Icons.Default.Star,
+                contentDescription = null,
+                tint = Accent,
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -343,19 +254,8 @@ fun describeRow(
     listOfNotNull(
         show.name,
         "Favourite".takeIf { show.favourite },
-        label(showState(show, today), show).text,
+        stateLabel(showState(show, today), show).text,
         "Watched through season ${show.watchedThroughSeason}"
             .takeIf { show.watchedThroughSeason > 0 },
         describeMetaAloud(show),
     ).joinToString(". ", postfix = ".")
-
-@Composable
-fun RowSemantics(
-    show: TrackedShow,
-    today: LocalDate,
-    content: @Composable () -> Unit,
-) {
-    Box(Modifier.clearAndSetSemantics { contentDescription = describeRow(show, today) }) {
-        content()
-    }
-}

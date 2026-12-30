@@ -11,7 +11,7 @@ import java.time.LocalDate
 /**
  * What a screen reader is told about a library row.
  *
- * `RowSemantics` clears the children's semantics and replaces them with this one string, so
+ * `ShowRow` clears its contents' semantics and replaces them with this one string, so
  * anything missing from it is missing from the app for anyone using TalkBack - however
  * plainly it is drawn. These tests exist because the score and episode figures were added
  * to the row and not to this, which made them sighted-only for two commits.

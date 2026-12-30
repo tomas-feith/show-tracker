@@ -123,7 +123,19 @@ Built since, beyond the original phases:
   keeps its own ranked pool and page; a dismissal sweeps both, since it is about
   the show and not the tab it was seen on.
 
-Five things that are not obvious from the code:
+- **Library and show page redesign** (2026-12-30). Library, Discover and Settings are
+  tabs in a bottom bar owned by `ShowTrackerNavHost`; the other screens hide it. The
+  library is a list or a poster grid (`LibraryLayout`, kept in `Settings`), headed by
+  state only under the "attention" sort, because no other order runs group by group.
+  The show page's backdrop is its own poster, blurred, so that it needs no new column
+  and no request. Colours: every Material container role is set in `ui/theme`, since an
+  unset one falls back to stock purple.
+
+Six things that are not obvious from the code:
+
+- A row or poster that replaces its spoken text with `clearAndSetSemantics` does so on
+  a node *inside* the clickable one. On the clickable node itself it erases the click
+  action too, and TalkBack can read the show but not open it. That shipped once.
 
 - A ViewModel here can be unit-tested because `ApiKeySource` and
   `DiscoverLibrary` (`data/Sources.kt`) exist, and because `TmdbClient` takes

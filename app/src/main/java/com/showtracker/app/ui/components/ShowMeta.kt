@@ -195,16 +195,13 @@ fun ScoreTag(
  * its first refresh and when nobody has rated it, and "0.0" reads as a damning review of
  * something that has simply not been judged.
  *
- * [withVotes] is for the detail screen, where the score is being read rather than scanned:
- * a reader judging "8.9" wants to know whether it came from 40,000 people or from 11. The
- * library rows leave it out, because while scrolling it is one number too many - and it is
- * also not what the recommender's damped ranking uses the count for.
+ * No vote count: while scrolling it is one number too many. The show page has room for it
+ * and draws [ScoreTag] itself.
  */
 @Composable
 fun ShowMeta(
     show: TrackedShow,
     modifier: Modifier = Modifier,
-    withVotes: Boolean = false,
 ) {
     val scored = show.voteCount > 0
     val shape = describeShape(show)
@@ -215,7 +212,7 @@ fun ShowMeta(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        ScoreTag(show.voteAverage, show.voteCount, withVotes = withVotes)
+        ScoreTag(show.voteAverage, show.voteCount)
 
         if (shape != null) {
             Text(

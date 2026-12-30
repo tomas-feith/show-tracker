@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.showtracker.app.domain.LibraryLayout
 import com.showtracker.app.domain.LibrarySort
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -40,6 +41,7 @@ class Settings(
         val LAST_BACKUP_ERROR = stringPreferencesKey("last_backup_error")
         val BACKFILLED_VERSION = intPreferencesKey("backfilled_schema_version")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
+        val LIBRARY_LAYOUT = stringPreferencesKey("library_layout")
     }
 
     override val apiKey: Flow<String?> = context.settingsStore.data.map { it[API_KEY] }
@@ -95,6 +97,14 @@ class Settings(
             } ?: LibrarySort.ATTENTION
         }
 
+    /** List or posters. Kept, and falls back, on the same terms as [librarySort]. */
+    val libraryLayout: Flow<LibraryLayout> =
+        context.settingsStore.data.map { prefs ->
+            prefs[LIBRARY_LAYOUT]?.let { stored ->
+                LibraryLayout.entries.firstOrNull { it.name == stored }
+            } ?: LibraryLayout.LIST
+        }
+
     /** A one-shot read, for a background worker that has no reason to observe. */
     suspend fun currentApiKey(): String? = apiKey.first()
 
@@ -115,6 +125,10 @@ class Settings(
 
     suspend fun setLibrarySort(sort: LibrarySort) {
         context.settingsStore.edit { it[LIBRARY_SORT] = sort.name }
+    }
+
+    suspend fun setLibraryLayout(layout: LibraryLayout) {
+        context.settingsStore.edit { it[LIBRARY_LAYOUT] = layout.name }
     }
 
     suspend fun setBackfilledVersion(version: Int) {
